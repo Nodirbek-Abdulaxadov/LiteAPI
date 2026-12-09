@@ -11,11 +11,11 @@ using LiteAPI.Http;
 /// <summary>A fact that is skipped when the native listener library is not built.</summary>
 public sealed class RustListenerFactAttribute : FactAttribute
 {
+    // The test project is a ProjectReference consumer: P/Invoke finds the
+    // native next to the test assembly, nowhere else.
     public static readonly bool NativeAvailable =
         new[] { "libliteapi_rust.so", "liteapi_rust.dll", "libliteapi_rust.dylib" }
-            .Any(name => File.Exists(Path.Combine(AppContext.BaseDirectory, name))
-                || Directory.Exists(Path.Combine(AppContext.BaseDirectory, "runtimes"))
-                    && Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "runtimes"), name, SearchOption.AllDirectories).Any());
+            .Any(name => File.Exists(Path.Combine(AppContext.BaseDirectory, name)));
 
     public RustListenerFactAttribute()
     {
