@@ -6,7 +6,7 @@ using LiteAPI.Routing;
 /// </summary>
 public class Router
 {
-    private static readonly JsonSerializerOptions _jsonOptions = new()
+    internal static readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         WriteIndented = false
@@ -78,6 +78,22 @@ public class Router
     public RouteDefinition Head(string path, Delegate handler) => Handle("HEAD", path, handler);
     public Dictionary<(string method, string path), RouteDefinition> GetRoutes() => routes;
 
+    /// <summary>
+    /// Registration target of the LiteAPI source generator: registers the route
+    /// like <c>Get</c>/<c>Post</c>/… and attaches the generated typed invoker
+    /// when the handler is exactly the delegate type it was generated for.
+    /// Not meant to be called by hand.
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public RouteDefinition MapGenerated(string method, string path, Delegate handler, Type delegateType, LiteAPI.Generated.RouteInvoker invoker)
+    {
+        var def = new RouteDefinition(method.ToUpperInvariant(), path, handler);
+        if (handler.GetType() == delegateType)
+            def.GeneratedInvoker = invoker;
+        AddRoute(def);
+        return def;
+    }
+
     /// <summary>Registers a handler only if the route is not already taken (used by MapStaticFiles).</summary>
     internal RouteDefinition? TryHandle(string method, string path, Delegate handler)
     {
@@ -128,10 +144,19 @@ public class Router
         return await InvokeAsync(route, liteRequest, routeParams);
     }
 
-    internal async Task<Response> InvokeAsync(RouteDefinition routeDefinition, LiteAPI.Http.LiteRequest request, Dictionary<string, string> routeParams, long? maxBodyBytes = null)
+    /// <summary>
+    /// Binds the handler's arguments and invokes it. Completes synchronously —
+    /// no Task allocated — when nothing has to be awaited: no body to read and
+    /// a handler that returned a Response or an already finished task.
+    /// </summary>
+    internal ValueTask<Response> InvokeAsync(RouteDefinition routeDefinition, LiteAPI.Http.LiteRequest request, Dictionary<string, string> routeParams, long? maxBodyBytes = null)
     {
+        if (routeDefinition.GeneratedInvoker is { } generated)
+            return generated(routeDefinition.Handler, request, routeParams, maxBodyBytes);
+
         var parameters = routeDefinition.BoundParameters;
-        var args = new object?[parameters.Length];
+        if (parameters.Length == 0)
+            return InvokeHandler(routeDefinition, Array.Empty<object?>());
 
         // Single-pass: tally body-bound params and reject early on the second one.
         var requestMethod = request.Method;
@@ -142,35 +167,62 @@ public class Router
             {
                 bodyBoundParamCount++;
                 if (bodyBoundParamCount > 1)
-                    return Response.BadRequest("Only one body/form parameter is supported per handler.");
+                    return new(Response.BadRequest("Only one body/form parameter is supported per handler."));
             }
         }
 
-        byte[]? bodyBytes = null;
-        string? bodyText = null;
-        var bodyRead = false;
+        return bodyBoundParamCount == 1
+            ? InvokeWithBodyAsync(routeDefinition, request, routeParams, maxBodyBytes)
+            : BindAndInvoke(routeDefinition, request, routeParams, body: null);
+    }
 
-        if (bodyBoundParamCount == 1)
+    private async ValueTask<Response> InvokeWithBodyAsync(RouteDefinition routeDefinition, LiteAPI.Http.LiteRequest request, Dictionary<string, string> routeParams, long? maxBodyBytes)
+    {
+        ArraySegment<byte> body;
+        try
         {
-            try
-            {
-                using var ms = new MemoryStream();
-                if (maxBodyBytes is long limit && limit > 0)
-                    await CopyToWithLimitAsync(request.BodyStream, ms, limit);
-                else
-                    await request.BodyStream.CopyToAsync(ms);
-
-                bodyBytes = ms.ToArray();
-                bodyText = Encoding.UTF8.GetString(bodyBytes);
-                bodyRead = true;
-            }
-            catch (PayloadTooLargeException)
-            {
-                return Response.PayloadTooLarge(maxBodyBytes is long limit
-                    ? $"Request body exceeds limit ({limit} bytes)."
-                    : "Payload Too Large");
-            }
+            body = await ReadBodyAsync(request.BodyStream, maxBodyBytes).ConfigureAwait(false);
         }
+        catch (PayloadTooLargeException)
+        {
+            return Response.PayloadTooLarge(maxBodyBytes is long limit
+                ? $"Request body exceeds limit ({limit} bytes)."
+                : "Payload Too Large");
+        }
+
+        return await BindAndInvoke(routeDefinition, request, routeParams, body).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The whole body as one segment. A body the host already holds in memory
+    /// (the Rust listener, <see cref="HandleRawRequest"/>) is used in place.
+    /// </summary>
+    internal static async ValueTask<ArraySegment<byte>> ReadBodyAsync(Stream stream, long? maxBodyBytes)
+    {
+        var limit = maxBodyBytes is long l && l > 0 ? l : long.MaxValue;
+
+        if (stream is MemoryStream memory && memory.Position == 0 && memory.TryGetBuffer(out var segment))
+        {
+            if (segment.Count > limit) throw new PayloadTooLargeException();
+            return segment;
+        }
+
+        var ms = new MemoryStream();
+        if (limit != long.MaxValue)
+            await CopyToWithLimitAsync(stream, ms, limit).ConfigureAwait(false);
+        else
+            await stream.CopyToAsync(ms).ConfigureAwait(false);
+        return new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
+    private ValueTask<Response> BindAndInvoke(RouteDefinition routeDefinition, LiteAPI.Http.LiteRequest request, Dictionary<string, string> routeParams, ArraySegment<byte>? body)
+    {
+        var parameters = routeDefinition.BoundParameters;
+        var args = new object?[parameters.Length];
+        var requestMethod = request.Method;
+        var bodyRead = body.HasValue;
+        var bodyBytes = body.GetValueOrDefault();
+        string? bodyText = null; // decoded only for urlencoded form binding
 
         for (int i = 0; i < parameters.Length; i++)
         {
@@ -180,7 +232,7 @@ public class Router
             if (param.IsHttpListenerRequest)
             {
                 if (request.Raw is null)
-                    return Response.InternalServerError("HttpListenerRequest is not available when using the Rust listener. Use LiteRequest instead.");
+                    return new(Response.InternalServerError("HttpListenerRequest is not available when using the Rust listener. Use LiteRequest instead."));
                 args[i] = request.Raw;
                 continue;
             }
@@ -196,7 +248,7 @@ public class Router
                 if (routeParams.TryGetValue(paramName, out var routeValue))
                 {
                     if (!TypeConversion.TryConvert(routeValue, param.Type, out var converted))
-                        return Response.BadRequest($"Invalid route value for '{paramName}': '{routeValue}'");
+                        return new(Response.BadRequest($"Invalid route value for '{paramName}': '{routeValue}'"));
                     args[i] = converted;
                 }
                 else
@@ -213,7 +265,7 @@ public class Router
                     if (request.Query.TryGetValue(paramName, out var qValue) && qValue != null)
                     {
                         if (!TypeConversion.TryConvert(qValue, param.Type, out var converted))
-                            return Response.BadRequest($"Invalid query value for '{paramName}': '{qValue}'");
+                            return new(Response.BadRequest($"Invalid query value for '{paramName}': '{qValue}'"));
                         args[i] = converted;
                     }
                     else
@@ -237,28 +289,29 @@ public class Router
 
             if (param.FromForm)
             {
-                if (!bodyRead || bodyBytes is null)
+                if (!bodyRead)
                 {
                     args[i] = GetDefault(param.Type);
                 }
                 else if (request.ContentType != null && request.ContentType.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
                 {
-                    using var stream = new MemoryStream(bodyBytes, writable: false);
+                    using var stream = new MemoryStream(bodyBytes.Array!, bodyBytes.Offset, bodyBytes.Count, writable: false);
                     args[i] = stream.BindMultipart(request.ContentType, param.Type);
                 }
                 else
                 {
-                    args[i] = RequestBinder.Bind(bodyText ?? string.Empty, param.Type);
+                    bodyText ??= Encoding.UTF8.GetString(bodyBytes);
+                    args[i] = RequestBinder.Bind(bodyText, param.Type);
                 }
                 continue;
             }
 
             if (param.FromBody)
             {
-                args[i] = (bodyRead && !string.IsNullOrWhiteSpace(bodyText))
-                    ? DeserializeJsonOrBadRequest(bodyText!, param.Type)
+                args[i] = (bodyRead && !IsBlank(bodyBytes))
+                    ? DeserializeJsonOrBadRequest(bodyBytes, param.Type)
                     : GetDefault(param.Type);
-                if (args[i] is Response r) return r;
+                if (args[i] is Response r) return new(r);
                 continue;
             }
 
@@ -268,13 +321,13 @@ public class Router
                 if (routeParams.TryGetValue(paramName, out var rv) && rv != null)
                 {
                     if (!TypeConversion.TryConvert(rv, param.Type, out var converted))
-                        return Response.BadRequest($"Invalid value for '{paramName}': '{rv}'");
+                        return new(Response.BadRequest($"Invalid value for '{paramName}': '{rv}'"));
                     args[i] = converted;
                 }
                 else if (request.Query.TryGetValue(paramName, out var qv) && qv != null)
                 {
                     if (!TypeConversion.TryConvert(qv, param.Type, out var converted))
-                        return Response.BadRequest($"Invalid query value for '{paramName}': '{qv}'");
+                        return new(Response.BadRequest($"Invalid query value for '{paramName}': '{qv}'"));
                     args[i] = converted;
                 }
                 else
@@ -284,10 +337,10 @@ public class Router
             }
             else if (param.Type.IsClass && (requestMethod == "POST" || requestMethod == "PUT" || requestMethod == "PATCH"))
             {
-                args[i] = (bodyRead && !string.IsNullOrWhiteSpace(bodyText))
-                    ? DeserializeJsonOrBadRequest(bodyText!, param.Type)
+                args[i] = (bodyRead && !IsBlank(bodyBytes))
+                    ? DeserializeJsonOrBadRequest(bodyBytes, param.Type)
                     : GetDefault(param.Type);
-                if (args[i] is Response r) return r;
+                if (args[i] is Response r) return new(r);
             }
             else
             {
@@ -298,15 +351,14 @@ public class Router
         // DataAnnotations validation runs on every bound complex argument
         // unless the handler is decorated with [SkipValidation] or validation
         // has been globally disabled via AddValidation(opt => opt.Enabled = false).
-        if (ValidationPipeline.IsEnabled
-            && routeDefinition.Handler.Method.GetCustomAttribute<SkipValidationAttribute>() is null)
+        if (routeDefinition.ValidatesArguments && ValidationPipeline.IsEnabled)
         {
             List<ValidationFailure>? aggregated = null;
             for (int i = 0; i < parameters.Length; i++)
             {
                 var value = args[i];
                 if (value is null) continue;
-                if (!IsComplexBindable(parameters[i].Type)) continue;
+                if (!parameters[i].IsComplexBindable) continue;
 
                 if (!ModelValidator.TryValidate(value, out var failures))
                 {
@@ -318,22 +370,55 @@ public class Router
             if (aggregated is { Count: > 0 })
             {
                 var failureResponse = ValidationPipeline.BuildFailureResponse(aggregated);
-                if (failureResponse is not null) return failureResponse;
+                if (failureResponse is not null) return new(failureResponse);
             }
         }
 
+        return InvokeHandler(routeDefinition, args);
+    }
+
+    private static ValueTask<Response> InvokeHandler(RouteDefinition routeDefinition, object?[] args)
+    {
+        object? result;
         try
         {
-            var result = routeDefinition.Invoker(args);
+            result = routeDefinition.Invoker(args);
+        }
+        catch (Exception ex)
+        {
+            return new(Response.InternalServerError(ex.InnerException?.Message ?? ex.Message));
+        }
 
-            return result switch
-            {
-                Response response => response,
-                Task<Response> taskResponse => await taskResponse.ConfigureAwait(false),
-                Task task => await AwaitNonResponseTask(task),
-                null => Response.NoContent(),
-                _ => Response.BadRequest("Handler did not return a Response or Task<Response>.")
-            };
+        return FromHandlerResult(result);
+    }
+
+    /// <summary>Turns whatever a handler returned into the response (shared with generated invokers).</summary>
+    internal static ValueTask<Response> FromHandlerResult(object? result)
+    {
+        switch (result)
+        {
+            case Response response:
+                return new(response);
+            case Task<Response> taskResponse:
+                return taskResponse.IsCompletedSuccessfully
+                    ? new(taskResponse.Result!)
+                    : new(AwaitResponseTask(taskResponse));
+            case Task task:
+                return task.IsCompletedSuccessfully
+                    ? new(Response.NoContent())
+                    : new(AwaitNonResponseTask(task));
+            case null:
+                return new(Response.NoContent());
+            default:
+                return new(Response.BadRequest("Handler did not return a Response or Task<Response>."));
+        }
+    }
+
+    internal static async Task<Response> AwaitResponseTask(Task<Response> task)
+    {
+        try
+        {
+            return await task.ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -341,20 +426,32 @@ public class Router
         }
     }
 
-    private static bool IsComplexBindable(Type t)
-        => t.IsClass
-        && t != typeof(string)
-        && t != typeof(HttpListenerRequest)
-        && t != typeof(LiteAPI.Http.LiteRequest);
-
-    private static async Task<Response> AwaitNonResponseTask(Task task)
+    internal static async Task<Response> AwaitNonResponseTask(Task task)
     {
-        await task.ConfigureAwait(false);
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return Response.InternalServerError(ex.InnerException?.Message ?? ex.Message);
+        }
         return Response.NoContent();
     }
 
-    private static object DeserializeJsonOrBadRequest(string json, Type type)
+    internal static bool IsBlank(ArraySegment<byte> bytes)
     {
+        foreach (var b in bytes.AsSpan())
+        {
+            if (b is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')) return false;
+        }
+        return true;
+    }
+
+    internal static object DeserializeJsonOrBadRequest(ArraySegment<byte> utf8, Type type)
+    {
+        var json = utf8.AsSpan();
+        if (json.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) json = json[3..];
         try
         {
             return JsonSerializer.Deserialize(json, type, _jsonOptions) ?? GetDefault(type)!;
@@ -365,7 +462,7 @@ public class Router
         }
     }
 
-    private sealed class PayloadTooLargeException : Exception { }
+    internal sealed class PayloadTooLargeException : Exception { }
 
     private static async Task CopyToWithLimitAsync(Stream input, Stream output, long maxBytes)
     {
@@ -423,12 +520,13 @@ public class Router
             pathOnly,
             headers: headerDict,
             query: queryDict,
-            bodyStream: new MemoryStream(bodyBytes, writable: false),
+            bodyStream: new MemoryStream(bodyBytes, 0, bodyBytes.Length, writable: false, publiclyVisible: true),
             contentLength: bodyBytes.Length,
             contentType: effectiveContentType,
             remoteIp: null);
 
-        return InvokeAsync(routeDefinition, request, routeParams).GetAwaiter().GetResult();
+        var pending = InvokeAsync(routeDefinition, request, routeParams);
+        return pending.IsCompletedSuccessfully ? pending.Result : pending.AsTask().GetAwaiter().GetResult();
     }
 
     private static bool LooksLikeJson(string? body)

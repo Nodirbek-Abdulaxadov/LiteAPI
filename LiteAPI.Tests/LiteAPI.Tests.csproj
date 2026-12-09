@@ -15,8 +15,18 @@
     </PackageReference>
   </ItemGroup>
 
+  <PropertyGroup>
+    <!-- Same as the package's targets: let the route generator's interceptors run. -->
+    <InterceptorsNamespaces>LiteAPI.Generated;$(InterceptorsNamespaces)</InterceptorsNamespaces>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\LiteAPI\LiteAPI.csproj" />
+    <ProjectReference Include="..\LiteAPI.Generators\LiteAPI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="InterceptorsNamespaces" />
   </ItemGroup>
 
 </Project>

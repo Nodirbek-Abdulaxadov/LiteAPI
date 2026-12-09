@@ -27,7 +27,7 @@ Requirements: **.NET 8.0** or **.NET 9.0** (the package multi-targets `net8.0;ne
 - Static file serving (`app.MapStaticFiles()`)
 - OpenAPI generation (`app.UseOpenApi()`)
 - Production hardening defaults:
-  - Concurrency limiting (`MaxConcurrentRequests`)
+  - Optional concurrency limiting (`MaxConcurrentRequests`, off by default — counts requests, not connections)
   - Request body size limit with **413 Payload Too Large** (`MaxRequestBodyBytes`)
   - Request body is read at most once for binding
 - Observability helpers:
@@ -99,7 +99,29 @@ public record EchoDto(string Message);
 LiteAPI can run in two modes:
 
 - **Managed (default):** `app.Run(...)` uses `HttpListener`.
-- **Rust listener:** `app.RunWithRust(...)` uses an embedded Rust TCP listener that parses HTTP, calls into the same managed middleware/router pipeline, then returns a full HTTP response.
+- **Rust listener:** `app.RunWithRust(...)` / `RunWithRustAsync(...)` uses an embedded Rust HTTP/1.1 listener (tokio + httparse) that runs the same managed middleware/router pipeline.
+
+### How the Rust listener works
+
+Rust owns the sockets (keep-alive, pipelining, chunked request bodies, `Expect: 100-continue`) and hands each parsed request to .NET as a view into its own buffers — no copies of headers or path on the way in. The handler runs on the .NET thread pool and answers whenever it is done; an `await`ing handler holds no thread on either side. The response goes back as one copy into the connection's output buffer; JSON from `Response.OkJson`/`Json` is serialized straight into a pooled buffer.
+
+| Setting | Where | Default |
+|---|---|---|
+| Bind address | `LITEAPI_RUST_ADDR` | `127.0.0.1:6080` |
+| I/O threads | `LITEAPI_RUST_WORKER_THREADS` | half the logical cores |
+| In-flight request cap | `LiteServerOptions.MaxConcurrentRequests` | `0` (no limit) |
+| Body limit (413) | `LiteServerOptions.MaxRequestBodyBytes` | 10 MiB |
+| Header limit (431) | `LITEAPI_RUST_MAX_HEADER_BYTES` | 64 KiB |
+| Read / keep-alive idle timeout | `LITEAPI_RUST_READ_TIMEOUT_SECS` / `LITEAPI_RUST_IDLE_TIMEOUT_SECS` | 30 s / 15 s |
+| Run handlers on the I/O thread | `LiteServerOptions.RunHandlersInline` | `false` |
+
+`RunHandlersInline = true` skips the hop to the thread pool — the fastest setting for short handlers — but a handler that blocks (long CPU work, a synchronous wait) then holds up the other connections of its I/O thread.
+
+The package sets `ServerGarbageCollection` to `true` for executables that reference it (as `Microsoft.NET.Sdk.Web` does); set it in your project to override.
+
+## Generated route invokers
+
+The package includes a source generator. For `app.Get/Post/...(path, handler)` calls whose handler is a lambda or a method group, it generates a typed binder and invoker at compile time (via a C# interceptor): route/query values are parsed straight into the parameter types, the handler is called through its own delegate type, and the route needs no `Expression.Compile` at start-up. Responses are the same as with the reflection binder, which still serves what the generator does not cover (`[FromForm]`, `HttpListenerRequest`, query-bound classes, lambdas with default parameter values, handlers passed as a `Delegate` variable). It needs a Roslyn 4.11+ compiler (.NET SDK 8.0.400 / 9 or later); turn it off with `<LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes>`.
 
 ### Cross-platform native packaging
 
@@ -127,7 +149,7 @@ To build and copy the Rust native library into the correct `runtimes/<rid>/nativ
 
 ## Graceful shutdown
 
-`LiteWebApplication.RunAsync(options, cancellationToken)` accepts a token and also installs a `Ctrl+C` handler. It stops accepting new requests, drains in-flight requests for up to 10 seconds, then closes the listener. Call `StopAsync()` from anywhere (e.g. an admin endpoint) to trigger the same shutdown path.
+`LiteWebApplication.RunAsync(options, cancellationToken)` (and `RunWithRustAsync` for the Rust listener) accepts a token and also installs a `Ctrl+C` handler. It stops accepting new requests, drains in-flight requests for up to 10 seconds, then closes the listener. Call `StopAsync()` from anywhere (e.g. an admin endpoint) to trigger the same shutdown path.
 
 ```csharp
 var cts = new CancellationTokenSource();

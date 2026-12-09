@@ -1,5 +1,71 @@
 # Changelog
 
+## [2.4.0] — Unreleased
+
+Throughput and tail latency of the Rust listener, measured against ASP.NET Core Minimal API with `http-framework-benchmark` (see *Performance* below).
+
+### Changed — Rust listener rewritten (native ABI v3)
+
+- **Async I/O instead of a thread per connection.** The listener is a tokio multi-thread runtime (I/O threads: half the logical cores, `LITEAPI_RUST_WORKER_THREADS` to change) with `httparse` parsing. Before, every connection had its own OS thread that blocked in `.GetAwaiter().GetResult()` for the whole handler.
+- **Completion ABI.** `on_request(handle, view)` hands .NET a view into the connection's buffers (method, target, header array, body — no strings built in Rust, no header text re-parsed in C#); .NET answers with `liteapi_complete(handle, head, body, flags)` whenever the handler is done, from any thread. An `await`ing handler holds no thread on either side.
+- **Handlers run on the .NET thread pool** by default. `LiteServerOptions.RunHandlersInline = true` runs them on the I/O thread instead (faster for short handlers; a blocking handler then delays that thread's other connections).
+- **One copy per response.** The head is written into a pooled buffer, the body is passed in place (or serialized into a pooled buffer, below), and Rust copies both once into the connection's output buffer. Before: `ArrayBufferWriter` → `ToArray` → `AllocHGlobal` → Rust `to_vec` — four copies of every body.
+- **Pipelining:** responses to pipelined requests are batched into one write.
+- **HTTP/1.1 correctness:** chunked request bodies (with trailers), `Expect: 100-continue`, `Transfer-Encoding` + `Content-Length` conflicts (chunked wins, connection closes), duplicate `Content-Length` (400), `Connection: keep-alive` for HTTP/1.0, `Connection: close` when the server or the application closes. Malformed requests get 400, oversized headers 431, oversized bodies 413.
+- **Graceful stop:** `RunWithRustAsync(options, token)`; `StopAsync()` and Ctrl+C now stop the Rust listener too: it stops accepting, lets in-flight requests finish (up to 10 s), closes idle keep-alive connections and frees the port. It can be started again in the same process.
+- **Settings are passed in a struct, not environment variables.** `Environment.SetEnvironmentVariable` does not reach the native environment on Linux/macOS, so `MaxConcurrentRequests` and `MaxRequestBodyBytes` were silently ignored there while Windows enforced them — and on Windows the concurrency limit counted *connections* held for their whole keep-alive life: with the default of 256, the 257th connection stopped the accept loop, the backlog filled and Windows refused further connections (the 1.16 M refused dials in the Windows benchmark). The limit now counts requests in the handler, and a request over it waits instead of blocking accepts.
+- The native library reports its ABI version; LiteAPI refuses to start against a mismatched `liteapi_rust` with a message saying so.
+
+### Changed — defaults
+
+- `LiteServerOptions.MaxConcurrentRequests` defaults to `0` = no limit (was 256), as in Kestrel. With 256, an async workload capped out at 256 requests in flight (≈24k rps for a 10 ms await). Set it to enforce a limit; it applies to both hosts.
+- The package sets `ServerGarbageCollection=true` for executables that reference it (`build/` and `buildTransitive/` targets), as `Microsoft.NET.Sdk.Web` does for ASP.NET Core apps. A console app otherwise gets the workstation GC. An explicit value in the project wins.
+
+### Performance — request pipeline (both hosts)
+
+- `Response.OkJson` / `Json` / `Created` / `Accepted` keep the value and serialize it when the response is written, straight into a pooled buffer (`Utf8JsonWriter` reused per thread). Reading `Response.Body` still works — it serializes on first access, so middleware such as compression and caching is unaffected. Note the timing: the value is serialized after the handler returns (as ASP.NET Core results do).
+- No middleware and a handler that completes synchronously → the whole pipeline completes without allocating a `Task` (`ValueTask` internally). The middleware chain is folded into one delegate once, not rebuilt per request.
+- DataAnnotations validation eligibility (`[SkipValidation]`, any complex argument) is resolved at route registration; before, every request paid a reflection `GetCustomAttribute` call even for parameterless handlers.
+- Parameterless handlers get `Array.Empty` arguments; request bodies already in memory are bound in place, and JSON bodies are deserialized from UTF-8 bytes without an intermediate string.
+- `LiteRequest.Headers`, `Query`, `ContentType` and `RemoteIp` are built on first access. `LiteHttpContext.TraceId` and `ResponseHeaders` likewise; `X-Request-Id` is still on every response (written by the host when no middleware set it), and generated ids are a per-process random prefix plus a counter (32 hex digits, like before) instead of a `Guid` per request.
+- Rust host: the `Date` header is now sent (pre-encoded once a second), status lines and common content types are pre-encoded, method strings are interned.
+
+### Added — source-generated route invokers
+
+The package now carries a source generator (`analyzers/dotnet/roslyn4.11/cs`). For every `app.Get/Post/Put/Delete/Patch/Options/Head(path, handler)` — on `LiteWebApplication`, `Router` or a route group — whose handler is a lambda or a method group, it emits a binder + invoker with the parameters' real types and registers the route with it through a C# interceptor:
+
+- route/query values parsed straight into `int`, `Guid`, `DateTime`, … (no `object[]`, no boxing), JSON bodies deserialized into the parameter type, the handler called through its own delegate type;
+- no `Expression.Compile` for those routes (the reflection invoker is now compiled lazily, on first use) — faster start-up and friendlier to NativeAOT/trimming;
+- the generated code mirrors the reflection binder parameter kind by parameter kind and uses the same runtime helpers (`LiteAPI.Generated.GeneratedBinding`), so responses are identical — `GeneratedBindingTests` checks 40 requests through both paths.
+
+Not generated (the reflection path keeps them): `[FromForm]`/multipart, `HttpListenerRequest` parameters, query-bound classes, lambdas with default values / `params` / `ref` parameters, types the generated file cannot name (private nested types…), handlers passed as a `Delegate` variable. Needs Roslyn 4.11+ (.NET SDK 8.0.400 / 9 or later); older compilers skip the generator. The package's targets enable the interceptor namespace; set `<LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes>` to turn it off.
+
+Measured effect: none on throughput for these benchmark handlers (no or one parameter) — the gain is in start-up, AOT and parameter-heavy handlers.
+
+### Performance — measured
+
+`http-framework-benchmark` endpoints and connection counts, bombardier, 15 s per endpoint after warm-up, loopback, Linux (Intel Core Ultra 7 265KF, 20 cores), .NET 10. Successful responses per second, mean of two runs each for Minimal API and 2.4.0.
+
+| Endpoint (connections) | Minimal API | LiteAPI 2.3.0 (Rust) | LiteAPI 2.4.0 (Rust) | 2.4.0 ÷ Minimal | p99 ms: Minimal → 2.4.0 |
+|---|---:|---:|---:|---:|---:|
+| `/ping` (500) | 853,049 | 1,010,050 | **1,064,078** | 1.25× | 1.81 → 1.70 |
+| `/json-small` (500) | 798,299 | 993,721 | **1,065,159** | 1.33× | 1.91 → 1.69 |
+| `/json-large` (200) | 98,399 | 42,941 | **109,919** | 1.12× | 6.60 → 5.86 |
+| `/cpu` (32) | 87 | 92 | 86 | 0.98× | 565 → 503 |
+| `/async-delay` (1000) | 92,765 | 85,597 | **94,881** | 1.02× | 12.95 → 11.76 |
+| `/db` (64) | 206,411 | 200,190 | **223,128** | 1.08× | 0.89 → 0.80 |
+| `/queries?queries=20` (64) | 23,610 | 19,443 | **25,096** | 1.06× | 4.77 → 4.46 |
+| `/updates?queries=20` (64) | 5,272 | 4,898 | 5,167 | 0.98× | 16.16 → 18.13 |
+
+With `RunHandlersInline = true`: `/ping` 1,304,157 (1.53×), `/json-small` 1,291,267 (1.62×), `/db` 227,179 — but `/cpu` drops to 78 (0.89×), because CPU-bound handlers then occupy the I/O threads. Single runs vary by up to ±10 %; `/cpu` and `/updates` are within that. A 512 MB gen0 budget (far fewer GCs) did not speed up `/ping` or `/json-small`, so the framework's remaining per-request allocations (~250 bytes: request, context, path) are not what limits them — request-context pooling was therefore not added. Windows was not measured.
+
+### Tests
+
+- `RustListenerTests`: keep-alive, pipelining, JSON and chunked bodies, `100-continue`, 413/400/404/500, `Connection: close`, HTTP/1.0, headers/query/route binding, concurrency, inline mode, stop/drain/restart — over a real socket with raw HTTP bytes. Skipped when the native library is not built.
+- `ResponseWritingTests`: deferred JSON bodies, the response head writer, request ids.
+- `GeneratedBindingTests`: generated and reflected routes answer 40 requests identically; uncovered signatures stay on reflection; typed parsing.
+- Test count: **49 → 112**.
+
 ## [2.3.0] — 2026-05-18
 
 ### Added — HTTP/1.1 keep-alive in the Rust listener

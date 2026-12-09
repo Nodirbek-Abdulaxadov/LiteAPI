@@ -20,6 +20,9 @@ internal sealed class BoundParameter
     public bool IsLiteRequest { get; }
     public bool IsSimple { get; }
 
+    /// <summary>A class argument DataAnnotations validation looks at (not a string or a request object).</summary>
+    public bool IsComplexBindable { get; }
+
     public BoundParameter(ParameterInfo p)
     {
         Info = p;
@@ -34,6 +37,7 @@ internal sealed class BoundParameter
         IsHttpListenerRequest = Type == typeof(HttpListenerRequest);
         IsLiteRequest         = Type == typeof(LiteAPI.Http.LiteRequest);
         IsSimple              = IsSimpleType(Type);
+        IsComplexBindable     = Type.IsClass && Type != typeof(string) && !IsHttpListenerRequest && !IsLiteRequest;
     }
 
     /// <summary>

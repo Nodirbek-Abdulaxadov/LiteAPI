@@ -11,6 +11,7 @@ public class LiteWebApplication(
     private readonly HttpListener _listener = new();
     private readonly List<LiteMiddleware> _middlewares = [];
     private readonly CancellationTokenSource _shutdownCts = new();
+    private Func<LiteHttpContext, Task>? _pipeline;
 
     public Router Router => router;
     public ServiceCollection Services => services;
@@ -34,15 +35,24 @@ public class LiteWebApplication(
     public RouteDefinition Patch(string path, RequestHandler handler) => router.Patch(path, handler);
     public RouteDefinition Options(string path, RequestHandler handler) => router.Options(path, handler);
     public RouteDefinition Head(string path, RequestHandler handler) => router.Head(path, handler);
+
+    /// <summary>Registration target of the LiteAPI source generator; see <see cref="Router.MapGenerated"/>.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public RouteDefinition MapGenerated(string method, string path, Delegate handler, Type delegateType, LiteAPI.Generated.RouteInvoker invoker)
+        => router.MapGenerated(method, path, handler, delegateType, invoker);
     #endregion
 
-    public void Use(LiteMiddleware middleware) => _middlewares.Add(middleware);
+    public void Use(LiteMiddleware middleware)
+    {
+        _middlewares.Add(middleware);
+        _pipeline = null;
+    }
 
     /// <summary>Use a middleware class implementing ILiteMiddleware.</summary>
     public void Use<T>() where T : ILiteMiddleware, new()
     {
         var instance = new T();
-        _middlewares.Add(instance.InvokeAsync);
+        Use(instance.InvokeAsync);
     }
 
     /// <summary>
@@ -56,31 +66,90 @@ public class LiteWebApplication(
 
     public void Run() => Run(new LiteServerOptions());
 
-    internal async Task<Response> ProcessRequestAsync(
+    internal Task<Response> ProcessRequestAsync(
+        LiteHttpContext liteContext,
+        RouteDefinition? matchedRoute,
+        Dictionary<string, string> routeParams,
+        LiteServerOptions options)
+        => ProcessRequestCoreAsync(liteContext, matchedRoute, routeParams, options).AsTask();
+
+    /// <summary>
+    /// Runs the middleware pipeline and the matched route. With no middleware
+    /// and a handler that finishes synchronously this completes without
+    /// allocating a Task.
+    /// </summary>
+    internal ValueTask<Response> ProcessRequestCoreAsync(
         LiteHttpContext liteContext,
         RouteDefinition? matchedRoute,
         Dictionary<string, string> routeParams,
         LiteServerOptions options)
     {
-        async Task ExecuteMiddleware(int index)
+        if (_middlewares.Count == 0)
         {
-            if (index < _middlewares.Count)
-                await _middlewares[index](liteContext, () => ExecuteMiddleware(index + 1));
-            else
-                liteContext.Response = matchedRoute is null
-                    ? Response.NotFound()
-                    : await router.InvokeAsync(matchedRoute, liteContext.Request, routeParams, options.MaxRequestBodyBytes);
+            if (matchedRoute is null)
+            {
+                var notFound = Response.NotFound();
+                liteContext.Response = notFound;
+                return new(notFound);
+            }
+
+            var pending = router.InvokeAsync(matchedRoute, liteContext.Request, routeParams, options.MaxRequestBodyBytes);
+            if (pending.IsCompletedSuccessfully)
+            {
+                var response = pending.Result;
+                liteContext.Response = response;
+                return new(response ?? Response.NotFound());
+            }
+            return AwaitTerminalAsync(liteContext, pending);
         }
 
-        await ExecuteMiddleware(0);
-        return liteContext.Response ?? Response.NotFound();
+        liteContext.MatchedRoute = matchedRoute;
+        liteContext.MaxRequestBodyBytes = options.MaxRequestBodyBytes;
+        var pipeline = _pipeline ??= BuildPipeline();
+        return RunPipelineAsync(liteContext, pipeline);
+    }
+
+    private static async ValueTask<Response> AwaitTerminalAsync(LiteHttpContext context, ValueTask<Response> pending)
+    {
+        var response = await pending.ConfigureAwait(false);
+        context.Response = response;
+        return response ?? Response.NotFound();
+    }
+
+    private static async ValueTask<Response> RunPipelineAsync(LiteHttpContext context, Func<LiteHttpContext, Task> pipeline)
+    {
+        await pipeline(context).ConfigureAwait(false);
+        return context.Response ?? Response.NotFound();
+    }
+
+    /// <summary>
+    /// Folds the middleware list into one delegate, once — not per request.
+    /// Rebuilt if <see cref="Use(LiteMiddleware)"/> is called again.
+    /// </summary>
+    private Func<LiteHttpContext, Task> BuildPipeline()
+    {
+        Func<LiteHttpContext, Task> next = TerminalAsync;
+        for (int i = _middlewares.Count - 1; i >= 0; i--)
+        {
+            var middleware = _middlewares[i];
+            var inner = next;
+            next = ctx => middleware(ctx, () => inner(ctx));
+        }
+        return next;
+    }
+
+    private async Task TerminalAsync(LiteHttpContext context)
+    {
+        context.Response = context.MatchedRoute is null
+            ? Response.NotFound()
+            : await router.InvokeAsync(context.MatchedRoute, context.Request, context.Params, context.MaxRequestBodyBytes).ConfigureAwait(false);
     }
 
     public void Run(LiteServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.MaxConcurrentRequests <= 0)
-            throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentRequests), "Must be > 0.");
+        if (options.MaxConcurrentRequests < 0)
+            throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentRequests), "Must be >= 0 (0 = unlimited).");
 
         RunAsync(options).GetAwaiter().GetResult();
     }
@@ -88,7 +157,9 @@ public class LiteWebApplication(
     public async Task RunAsync(LiteServerOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new LiteServerOptions();
-        using var concurrency = new SemaphoreSlim(options.MaxConcurrentRequests, options.MaxConcurrentRequests);
+        using var concurrency = options.MaxConcurrentRequests > 0
+            ? new SemaphoreSlim(options.MaxConcurrentRequests, options.MaxConcurrentRequests)
+            : null;
 
         foreach (var url in urls)
             _listener.Prefixes.Add(url.EndsWith('/') ? url : url + "/");
@@ -122,14 +193,17 @@ public class LiteWebApplication(
 
                 context.Request.SetServices(services);
 
-                try
+                if (concurrency is not null)
                 {
-                    await concurrency.WaitAsync(linkedCts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    SafeClose(context);
-                    break;
+                    try
+                    {
+                        await concurrency.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        SafeClose(context);
+                        break;
+                    }
                 }
 
                 Task? task = null;
@@ -141,7 +215,7 @@ public class LiteWebApplication(
                     }
                     finally
                     {
-                        concurrency.Release();
+                        concurrency?.Release();
                         if (task is not null) inFlight.TryRemove(task, out _);
                     }
                 });
@@ -183,19 +257,26 @@ public class LiteWebApplication(
             var liteContext = context.GetContext(routeParams);
             liteContext.RouteMetadata = matchedRoute?.Metadata ?? new RouteMetadata { AllowAnonymous = true };
 
-            var response = await ProcessRequestAsync(liteContext, matchedRoute, routeParams, options);
+            var response = await ProcessRequestCoreAsync(liteContext, matchedRoute, routeParams, options).ConfigureAwait(false);
 
             context.Response.StatusCode = response.StatusCode;
             context.Response.ContentType = response.ContentType;
 
-            foreach (var header in liteContext.ResponseHeaders)
+            var hasRequestId = false;
+            if (liteContext.ResponseHeadersOrNull is { } responseHeaders)
             {
-                // ContentType/Length are properties on HttpListenerResponse;
-                // setting via Headers collection is rejected at runtime.
-                if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
-                if (string.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
-                context.Response.Headers[header.Key] = header.Value;
+                foreach (var header in responseHeaders)
+                {
+                    // ContentType/Length are properties on HttpListenerResponse;
+                    // setting via Headers collection is rejected at runtime.
+                    if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
+                    hasRequestId |= string.Equals(header.Key, "X-Request-Id", StringComparison.OrdinalIgnoreCase);
+                    context.Response.Headers[header.Key] = header.Value;
+                }
             }
+            if (!hasRequestId)
+                context.Response.Headers["X-Request-Id"] = liteContext.TraceId;
 
             if (response.IsStreaming)
             {
@@ -204,6 +285,21 @@ public class LiteWebApplication(
                 // emitting promptly when the process is asked to drain.
                 context.Response.SendChunked = true;
                 await response.StreamWriter!(context.Response.OutputStream, shutdownToken).ConfigureAwait(false);
+            }
+            else if (response.HasDeferredBody)
+            {
+                // JSON helpers serialize straight into a pooled buffer.
+                var buffer = LiteAPI.Http.PooledBufferWriter.Rent();
+                try
+                {
+                    response.WriteDeferredBody(buffer);
+                    context.Response.ContentLength64 = buffer.WrittenCount;
+                    await context.Response.OutputStream.WriteAsync(buffer.WrittenMemory, shutdownToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    LiteAPI.Http.PooledBufferWriter.Return(buffer);
+                }
             }
             else
             {
@@ -239,8 +335,44 @@ public class LiteWebApplication(
     public void RunWithRust() => RunWithRust(new LiteServerOptions());
 
     public void RunWithRust(LiteServerOptions options)
+        => RunWithRustAsync(options).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Serves through the embedded Rust listener until <paramref name="cancellationToken"/>
+    /// fires, <see cref="StopAsync"/> is called or Ctrl+C is pressed; then
+    /// stops accepting and lets in-flight requests finish for up to 10 seconds.
+    /// The bind address comes from <c>LITEAPI_RUST_ADDR</c> (default <c>127.0.0.1:6080</c>).
+    /// </summary>
+    public async Task RunWithRustAsync(LiteServerOptions? options = null, CancellationToken cancellationToken = default)
     {
+        options ??= new LiteServerOptions();
+        if (options.MaxConcurrentRequests < 0)
+            throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentRequests), "Must be >= 0 (0 = unlimited).");
+
         Console.WriteLine("Running LiteAPI using embedded Rust TCP listener...");
-        RustBridge.StartRustListener(this, options);
+        RustBridge.Start(this, options);
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdownCts.Token);
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            try { _shutdownCts.Cancel(); } catch { }
+        };
+        Console.CancelKeyPress += onCancel;
+        try
+        {
+            // Continuations run asynchronously: StopAsync() may be called from
+            // a handler on an I/O thread, and the drain must not run there.
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using (linkedCts.Token.Register(() => stopped.TrySetResult()))
+            {
+                await stopped.Task.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+            await Task.Run(() => RustBridge.Stop(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+        }
     }
 }

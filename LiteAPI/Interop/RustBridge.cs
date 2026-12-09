@@ -1,294 +1,347 @@
-using System.Buffers;
-using System.Runtime.InteropServices;
+using LiteAPI.Http;
 
-internal static class RustBridge
+/// <summary>
+/// The managed half of the Rust listener (ABI v3). Rust reads and parses the
+/// request and calls <see cref="OnRequest"/> with a view into its own buffers;
+/// the request is queued to the thread pool (or run inline, see
+/// <see cref="LiteServerOptions.RunHandlersInline"/>), goes through the same
+/// pipeline as the managed host, and its response goes back with
+/// <c>liteapi_complete</c> — whenever it is ready, from whatever thread. No
+/// thread waits for a handler on either side.
+/// </summary>
+internal static unsafe class RustBridge
 {
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public unsafe delegate IntPtr HandleRequestV2Delegate(
-        IntPtr method,
-        IntPtr path,
-        IntPtr headers,
-        IntPtr remoteIp,
-        byte* bodyPtr,
-        nuint bodyLen,
-        out nuint responseLen);
+    private static LiteWebApplication? s_app;
+    private static LiteServerOptions s_options = new();
+    private static bool s_inline;
+    private static int s_running;
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate void FreeBytesDelegate(IntPtr ptr, nuint len);
-
-    [DllImport("liteapi_rust", EntryPoint = "start_listener_v2", CallingConvention = CallingConvention.Cdecl)]
-    private static extern int start_listener_v2(IntPtr handleCb, IntPtr freeCb);
-
-    // Keep delegates alive for the duration of the listener.
-    private static HandleRequestV2Delegate? _handle;
-    private static FreeBytesDelegate? _free;
-    private static int _started;  // 0 = idle, 1 = running
-
-    public static unsafe void StartRustListener(LiteWebApplication app, LiteServerOptions options)
+    public static void Start(LiteWebApplication app, LiteServerOptions options)
     {
-        if (Interlocked.Exchange(ref _started, 1) == 1)
-            throw new InvalidOperationException("StartRustListener can only be called once per process.");
+        if (Interlocked.CompareExchange(ref s_running, 1, 0) != 0)
+            throw new InvalidOperationException("The Rust listener is already running in this process.");
 
-        // Pass limits to the Rust listener without changing the native ABI.
-        Environment.SetEnvironmentVariable(
-            "LITEAPI_RUST_MAX_CONCURRENT",
-            options.MaxConcurrentRequests.ToString(CultureInfo.InvariantCulture));
-
-        if (options.MaxRequestBodyBytes is long maxBody && maxBody > 0)
+        try
         {
-            Environment.SetEnvironmentVariable(
-                "LITEAPI_RUST_MAX_BODY_BYTES",
-                maxBody.ToString(CultureInfo.InvariantCulture));
-        }
-
-        _handle = Handle;
-        _free = Free;
-
-        var handlePtr = Marshal.GetFunctionPointerForDelegate(_handle);
-        var freePtr = Marshal.GetFunctionPointerForDelegate(_free);
-
-        start_listener_v2(handlePtr, freePtr);
-
-        IntPtr Handle(IntPtr methodPtr, IntPtr pathPtr, IntPtr headersPtr, IntPtr remoteIpPtr, byte* bodyPtr, nuint bodyLen, out nuint responseLen)
-        {
-            responseLen = 0;
-
-            // UTF-8 decode preserves non-ASCII paths/headers; PtrToStringAnsi
-            // silently corrupts anything outside 0x00-0x7F.
-            var method = PtrToUtf8(methodPtr) ?? "GET";
-            var rawPath = PtrToUtf8(pathPtr) ?? "/";
-            var headersText = PtrToUtf8(headersPtr) ?? string.Empty;
-            var remoteIp = PtrToUtf8(remoteIpPtr);
-
-            var (path, query) = SplitPathAndQuery(rawPath);
-            var headers = ParseHeaders(headersText);
-
-            var contentType = headers.TryGetValue("Content-Type", out var ct) ? ct : null;
-
-            var bodyLenInt = checked((int)bodyLen);
-            var body = bodyLenInt == 0 ? Array.Empty<byte>() : new byte[bodyLenInt];
-            if (bodyLenInt > 0)
-                Marshal.Copy((IntPtr)bodyPtr, body, 0, bodyLenInt);
-
-            var req = new LiteAPI.Http.LiteRequest(
-                method,
-                path,
-                headers,
-                query,
-                new MemoryStream(body, writable: false),
-                body.Length,
-                contentType,
-                remoteIp);
-
-            app.Router.TryResolve(method.ToUpperInvariant(), path, out var matchedRoute, out var routeParams);
-
-            var ctx = new LiteHttpContext(req, routeParams);
-            ctx.RouteMetadata = matchedRoute?.Metadata ?? new RouteMetadata { AllowAnonymous = true };
-
-            Response response;
+            uint abi;
             try
             {
-                response = app.ProcessRequestAsync(ctx, matchedRoute, routeParams, options)
-                    .GetAwaiter()
-                    .GetResult();
+                abi = RustNative.liteapi_abi_version();
             }
-            catch (Exception ex)
+            catch (EntryPointNotFoundException)
             {
-                response = Response.InternalServerError(ex.Message);
+                throw new InvalidOperationException(
+                    "The liteapi_rust native library predates LiteAPI's native ABI v3. Rebuild it " +
+                    "(scripts/build-rust-native.sh or .ps1) or restore the LiteAPI.Core package so the matching library is used.");
             }
-
-            // Snapshot headers so the framework's auto-added Content-Length /
-            // Connection don't mutate user-visible state from a middleware.
-            var bytes = BuildHttpResponseBytes(method, response, ctx.ResponseHeaders);
-
-            // Hand back HGlobal-allocated memory; the matching Free runs after
-            // Rust copies it into its own buffer.
-            var ptr = Marshal.AllocHGlobal(bytes.Length);
-            Marshal.Copy(bytes, 0, ptr, bytes.Length);
-            responseLen = (nuint)bytes.Length;
-            return ptr;
-        }
-
-        static void Free(IntPtr ptr, nuint _)
-        {
-            if (ptr != IntPtr.Zero)
-                Marshal.FreeHGlobal(ptr);
-        }
-    }
-
-    private static unsafe string? PtrToUtf8(IntPtr ptr)
-    {
-        if (ptr == IntPtr.Zero) return null;
-        return Marshal.PtrToStringUTF8(ptr);
-    }
-
-    private static Dictionary<string, string> ParseHeaders(string headersText)
-    {
-        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (headersText.Length == 0) return dict;
-
-        var span = headersText.AsSpan();
-        while (span.Length > 0)
-        {
-            int nl = span.IndexOf('\n');
-            ReadOnlySpan<char> line;
-            if (nl < 0)
+            if (abi != RustNative.AbiVersion)
             {
-                line = span;
-                span = ReadOnlySpan<char>.Empty;
+                throw new InvalidOperationException(
+                    $"The liteapi_rust native library speaks ABI v{abi}, this LiteAPI needs v{RustNative.AbiVersion}. " +
+                    "The native library and LiteAPI.dll come from different builds.");
             }
-            else
+
+            s_app = app;
+            s_options = options;
+            s_inline = options.RunHandlersInline;
+
+            // LITEAPI_RUST_* are read here, through .NET, and passed in the
+            // config: on Linux/macOS Environment.SetEnvironmentVariable does
+            // not reach the native environment, so a value set from code (or
+            // a test) would be invisible to the listener otherwise.
+            var addr = Environment.GetEnvironmentVariable("LITEAPI_RUST_ADDR");
+            var addrBytes = string.IsNullOrWhiteSpace(addr) ? null : Encoding.UTF8.GetBytes(addr.Trim());
+
+            int rc;
+            fixed (byte* addrPtr = addrBytes)
             {
-                line = span[..nl];
-                span = span[(nl + 1)..];
+                var config = new RustNative.ListenerConfig
+                {
+                    Size = (uint)sizeof(RustNative.ListenerConfig),
+                    AbiVersion = RustNative.AbiVersion,
+                    Addr = new RustNative.Slice { Ptr = addrPtr, Len = (nuint)(addrBytes?.Length ?? 0) },
+                    WorkerThreads = EnvUInt("LITEAPI_RUST_WORKER_THREADS"),
+                    MaxConcurrent = options.MaxConcurrentRequests > 0
+                        ? (uint)options.MaxConcurrentRequests
+                        : EnvUInt("LITEAPI_RUST_MAX_CONCURRENT"),
+                    MaxBodyBytes = options.MaxRequestBodyBytes is long max && max > 0 ? (ulong)max : 0,
+                    MaxHeaderBytes = EnvUInt("LITEAPI_RUST_MAX_HEADER_BYTES"),
+                    ReadTimeoutMs = SecondsToMs(EnvUInt("LITEAPI_RUST_READ_TIMEOUT_SECS")),
+                    IdleTimeoutMs = SecondsToMs(EnvUInt("LITEAPI_RUST_IDLE_TIMEOUT_SECS")),
+                };
+                rc = RustNative.liteapi_start(&config, &OnRequest);
             }
 
-            // Strip trailing CR.
-            if (line.Length > 0 && line[^1] == '\r') line = line[..^1];
-            if (line.Length == 0) continue;
-
-            int colon = line.IndexOf(':');
-            if (colon <= 0) continue;
-
-            var name = line[..colon].Trim();
-            var value = line[(colon + 1)..].Trim();
-            if (name.Length == 0) continue;
-
-            dict[name.ToString()] = value.ToString();
+            if (rc != 0)
+                throw new InvalidOperationException($"The Rust listener did not start: {RustNative.DescribeError(rc)}.");
         }
-
-        return dict;
+        catch
+        {
+            s_app = null;
+            Volatile.Write(ref s_running, 0);
+            throw;
+        }
     }
 
-    private static (string Path, Dictionary<string, string> Query) SplitPathAndQuery(string rawPath)
+    private static uint EnvUInt(string name)
+        => uint.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : 0;
+
+    private static uint SecondsToMs(uint seconds) => (uint)Math.Min((ulong)seconds * 1000, uint.MaxValue);
+
+    /// <summary>Stops accepting and waits up to <paramref name="drainTimeout"/> for open requests.</summary>
+    public static void Stop(TimeSpan drainTimeout)
     {
-        var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var qIndex = rawPath.IndexOf('?', StringComparison.Ordinal);
-        if (qIndex < 0)
-            return (rawPath, query);
-
-        var pathOnly = rawPath[..qIndex];
-        var q = rawPath[(qIndex + 1)..];
-        var parsed = HttpUtility.ParseQueryString(q);
-        foreach (string? key in parsed.AllKeys!)
-        {
-            if (key != null)
-                query[key] = parsed[key]!;
-        }
-
-        return (pathOnly, query);
+        if (Interlocked.CompareExchange(ref s_running, 0, 1) != 1) return;
+        RustNative.liteapi_stop((uint)Math.Clamp(drainTimeout.TotalMilliseconds, 0, uint.MaxValue));
     }
 
-    /// <summary>
-    /// Builds the wire bytes for the response. Headers are constructed without
-    /// allocating a temporary string for the StringBuilder, and the auto-added
-    /// Content-Length / Connection are written separately so the user's
-    /// <see cref="LiteHttpContext.ResponseHeaders"/> dictionary is not mutated.
-    /// </summary>
-    private static byte[] BuildHttpResponseBytes(string method, Response response, Dictionary<string, string> responseHeaders)
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnRequest(nint handle, RustNative.RequestView* view)
     {
-        var isHead = string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase);
-
-        byte[] body;
-        if (isHead)
+        // Nothing may escape into native code from here.
+        RustHttpContext context;
+        try
         {
-            body = Array.Empty<byte>();
+            context = RustHttpContext.Create(handle, view, s_app!, s_options);
         }
-        else if (response.IsStreaming)
+        catch (Exception ex)
         {
-            // Rust ABI returns a single contiguous buffer; materialise the
-            // stream into one. The managed host streams properly.
-            using var ms = new MemoryStream();
-            response.StreamWriter!(ms, CancellationToken.None).GetAwaiter().GetResult();
-            body = ms.ToArray();
+            RustHttpContext.CompleteWithError(handle, ex);
+            return;
+        }
+
+        if (s_inline)
+            context.Execute();
+        else
+            ThreadPool.UnsafeQueueUserWorkItem(context, preferLocal: false);
+    }
+}
+
+/// <summary>
+/// One request from the Rust listener: the context the pipeline sees, and the
+/// thread-pool work item that runs it.
+/// </summary>
+internal sealed class RustHttpContext : LiteHttpContext, IThreadPoolWorkItem
+{
+    private static readonly Dictionary<string, string> s_noParams = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly RouteMetadata s_unresolved = new();
+    private static readonly byte[] s_fallback500 =
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 0\r\n\r\n"u8.ToArray();
+
+    private readonly nint _handle;
+    private readonly LiteWebApplication _app;
+    private readonly LiteServerOptions _options;
+    private readonly bool _isHead;
+    private int _completed;
+
+    private RustHttpContext(nint handle, LiteRequest request, LiteWebApplication app, LiteServerOptions options, bool isHead)
+        : base(request, s_noParams, s_unresolved)
+    {
+        _handle = handle;
+        _app = app;
+        _options = options;
+        _isHead = isHead;
+    }
+
+    public static unsafe RustHttpContext Create(nint handle, RustNative.RequestView* view, LiteWebApplication app, LiteServerOptions options)
+    {
+        var method = InternMethod(view->Method.Span);
+
+        var target = view->Target.Span;
+        var q = target.IndexOf((byte)'?');
+        var pathBytes = q < 0 ? target : target[..q];
+        var path = pathBytes.IsEmpty ? "/" : Encoding.UTF8.GetString(pathBytes);
+
+        byte* query = null;
+        var queryLength = 0;
+        if (q >= 0 && q + 1 < target.Length)
+        {
+            query = view->Target.Ptr + q + 1;
+            queryLength = target.Length - q - 1;
+        }
+
+        // The body is copied out of native memory: a stream a handler keeps
+        // past the response must never read memory the listener reuses.
+        var bodyLength = checked((int)view->Body.Len);
+        Stream body;
+        if (bodyLength == 0)
+        {
+            body = Stream.Null;
         }
         else
         {
-            body = response.Body ?? Array.Empty<byte>();
+            var bytes = GC.AllocateUninitializedArray<byte>(bodyLength);
+            view->Body.Span.CopyTo(bytes);
+            body = new MemoryStream(bytes, 0, bodyLength, writable: false, publiclyVisible: true);
         }
 
-        var writer = new ArrayBufferWriter<byte>(initialCapacity: 256 + body.Length);
+        var request = new LiteRequest(view, method, path, query, queryLength, body, bodyLength);
+        return new RustHttpContext(handle, request, app, options, isHead: ReferenceEquals(method, "HEAD"));
+    }
 
-        // Status line.
-        WriteAscii(writer, "HTTP/1.1 ");
-        WriteAscii(writer, response.StatusCode.ToString(CultureInfo.InvariantCulture));
-        WriteAscii(writer, " ");
-        WriteAscii(writer, GetReasonPhrase(response.StatusCode));
-        WriteAscii(writer, "\r\n");
-
-        // User-supplied headers.
-        var hasContentType = false;
-        foreach (var h in responseHeaders)
+    /// <summary>Runs the request. Never throws: whatever happens, the request is completed once.</summary>
+    public void Execute()
+    {
+        ValueTask<Response> pending;
+        try
         {
-            if (string.Equals(h.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)) hasContentType = true;
-            else if (string.Equals(h.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue; // framework owns this
-            WriteHeader(writer, h.Key, h.Value);
+            _app.Router.TryResolve(Request.Method, Request.Path, out var route, out var routeParams);
+            Params = routeParams;
+            RouteMetadata = route?.Metadata ?? new RouteMetadata { AllowAnonymous = true };
+            pending = _app.ProcessRequestCoreAsync(this, route, routeParams, _options);
         }
-
-        // Auto-add Content-Type when the user didn't set one.
-        if (!hasContentType && !string.IsNullOrWhiteSpace(response.ContentType))
-            WriteHeader(writer, "Content-Type", response.ContentType);
-
-        // Always set the framework's Content-Length so the client knows where
-        // the body ends. Connection header is intentionally omitted — the Rust
-        // listener decides keep-alive based on the *request*, and HTTP/1.1
-        // clients default to keep-alive when no Connection header is sent.
-        WriteHeader(writer, "Content-Length", body.Length.ToString(CultureInfo.InvariantCulture));
-
-        WriteAscii(writer, "\r\n");
-
-        if (body.Length > 0)
+        catch (Exception ex)
         {
-            writer.Write(body);
+            Finish(Response.InternalServerError(ex.Message));
+            return;
         }
 
-        return writer.WrittenSpan.ToArray();
+        if (pending.IsCompletedSuccessfully)
+            Finish(pending.Result);
+        else
+            _ = FinishWhenDoneAsync(pending);
     }
 
-    private static void WriteHeader(IBufferWriter<byte> writer, string name, string value)
+    private async Task FinishWhenDoneAsync(ValueTask<Response> pending)
     {
-        WriteAscii(writer, name);
-        WriteAscii(writer, ": ");
-        // Header values are written as UTF-8 to tolerate non-ASCII characters
-        // (e.g. Uzbek strings in custom headers). Most HTTP/1.1 clients treat
-        // header bytes as Latin-1; UTF-8 is a strict superset for the common
-        // ASCII case and round-trips correctly when both ends decode UTF-8.
-        var byteCount = Encoding.UTF8.GetByteCount(value);
-        var span = writer.GetSpan(byteCount);
-        var written = Encoding.UTF8.GetBytes(value, span);
-        writer.Advance(written);
-        WriteAscii(writer, "\r\n");
+        Response response;
+        try
+        {
+            response = await pending.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            response = Response.InternalServerError(ex.Message);
+        }
+        Finish(response);
     }
 
-    private static void WriteAscii(IBufferWriter<byte> writer, string ascii)
+    private void Finish(Response response)
     {
-        var span = writer.GetSpan(ascii.Length);
-        for (int i = 0; i < ascii.Length; i++)
-            span[i] = (byte)ascii[i];
-        writer.Advance(ascii.Length);
+        if (response.IsStreaming && !_isHead)
+        {
+            _ = FinishStreamingAsync(response);
+            return;
+        }
+
+        try
+        {
+            Complete(response, streamedBody: null);
+        }
+        catch (Exception ex)
+        {
+            CompleteAfterFailure(ex);
+        }
     }
 
-    private static string GetReasonPhrase(int statusCode) => statusCode switch
+    private async Task FinishStreamingAsync(Response response)
     {
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        304 => "Not Modified",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        413 => "Payload Too Large",
-        429 => "Too Many Requests",
-        431 => "Request Header Fields Too Large",
-        500 => "Internal Server Error",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        _   => "OK"
-    };
+        try
+        {
+            // The listener takes one buffer per response, so a streamed body is
+            // collected first (the managed host streams it chunked).
+            var collected = new MemoryStream();
+            await response.StreamWriter!(collected, CancellationToken.None).ConfigureAwait(false);
+            Complete(response, new ArraySegment<byte>(collected.GetBuffer(), 0, (int)collected.Length));
+        }
+        catch (Exception ex)
+        {
+            CompleteAfterFailure(ex);
+        }
+    }
+
+    private void Complete(Response response, ArraySegment<byte>? streamedBody)
+    {
+        var head = PooledBufferWriter.Rent();
+        PooledBufferWriter? json = null;
+        try
+        {
+            ReadOnlySpan<byte> body;
+            if (_isHead)
+            {
+                body = default;
+            }
+            else if (streamedBody is { } streamed)
+            {
+                body = streamed;
+            }
+            else if (response.HasDeferredBody)
+            {
+                json = PooledBufferWriter.Rent();
+                response.WriteDeferredBody(json);
+                body = json.WrittenSpan;
+            }
+            else
+            {
+                body = response.Body;
+            }
+
+            var close = HttpHeadWriter.Write(head, this, response, body.Length);
+            Send(head.WrittenSpan, body, close);
+        }
+        finally
+        {
+            PooledBufferWriter.Return(head);
+            if (json is not null) PooledBufferWriter.Return(json);
+        }
+    }
+
+    private void CompleteAfterFailure(Exception ex)
+    {
+        try
+        {
+            Complete(Response.InternalServerError(ex.Message), streamedBody: null);
+        }
+        catch
+        {
+            Send(s_fallback500, default, close: true);
+        }
+    }
+
+    /// <summary>Hands the response to the listener. After this the request's native memory is gone.</summary>
+    private unsafe void Send(ReadOnlySpan<byte> head, ReadOnlySpan<byte> body, bool close)
+    {
+        if (Interlocked.Exchange(ref _completed, 1) != 0) return;
+        Request.DetachNative();
+        fixed (byte* h = head)
+        fixed (byte* b = body)
+        {
+            RustNative.liteapi_complete(_handle, h, (nuint)head.Length, b, (nuint)body.Length, close ? RustNative.CompleteClose : 0);
+        }
+    }
+
+    /// <summary>For a request that failed before it had a context.</summary>
+    public static unsafe void CompleteWithError(nint handle, Exception ex)
+    {
+        try { Console.Error.WriteLine($"LiteAPI: could not read a request from the Rust listener: {ex}"); } catch { }
+        fixed (byte* h = s_fallback500)
+        {
+            RustNative.liteapi_complete(handle, h, (nuint)s_fallback500.Length, null, 0, RustNative.CompleteClose);
+        }
+    }
+
+    private static string InternMethod(ReadOnlySpan<byte> method)
+    {
+        switch (method.Length)
+        {
+            case 3:
+                if (method.SequenceEqual("GET"u8)) return "GET";
+                if (method.SequenceEqual("PUT"u8)) return "PUT";
+                break;
+            case 4:
+                if (method.SequenceEqual("POST"u8)) return "POST";
+                if (method.SequenceEqual("HEAD"u8)) return "HEAD";
+                break;
+            case 5:
+                if (method.SequenceEqual("PATCH"u8)) return "PATCH";
+                break;
+            case 6:
+                if (method.SequenceEqual("DELETE"u8)) return "DELETE";
+                break;
+            case 7:
+                if (method.SequenceEqual("OPTIONS"u8)) return "OPTIONS";
+                break;
+        }
+        return Encoding.ASCII.GetString(method);
+    }
 }

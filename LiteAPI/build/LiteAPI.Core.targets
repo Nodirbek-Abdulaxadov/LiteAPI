@@ -1,0 +1,31 @@
+<Project>
+  <!--
+    LiteAPI is a server framework: use the server garbage collector by default,
+    as Microsoft.NET.Sdk.Web does for ASP.NET Core. A console app on the plain
+    SDK otherwise gets the workstation GC, which costs a lot of throughput and
+    tail latency on many-core machines. Set <ServerGarbageCollection> in the
+    project to choose otherwise; an explicit value always wins.
+  -->
+  <PropertyGroup Condition="'$(ServerGarbageCollection)' == '' and '$(OutputType)' == 'Exe'">
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <!--
+    Generated route invokers: the package's source generator intercepts
+    app.Get/Post/... calls (C# interceptors), which have to be allowed for its
+    namespace. Set <LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes> to
+    keep every route on the reflection binder. LiteAPI.Generated goes first:
+    generators read the list through an .editorconfig, where ';' starts a
+    comment.
+  -->
+  <PropertyGroup>
+    <LiteApiGeneratedRoutes Condition="'$(LiteApiGeneratedRoutes)' == ''">true</LiteApiGeneratedRoutes>
+    <InterceptorsNamespaces Condition="'$(LiteApiGeneratedRoutes)' == 'true'">LiteAPI.Generated;$(InterceptorsNamespaces)</InterceptorsNamespaces>
+    <InterceptorsPreviewNamespaces Condition="'$(LiteApiGeneratedRoutes)' == 'true'">LiteAPI.Generated;$(InterceptorsPreviewNamespaces)</InterceptorsPreviewNamespaces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="InterceptorsNamespaces" />
+    <CompilerVisibleProperty Include="InterceptorsPreviewNamespaces" />
+  </ItemGroup>
+</Project>

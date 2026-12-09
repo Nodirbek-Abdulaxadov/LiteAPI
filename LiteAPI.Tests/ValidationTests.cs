@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Xunit;
 
+// Mutates the process-wide ValidationPipeline.GlobalOptions.
+[Collection("ValidationState")]
 public class ValidationTests
 {
     public class CreateUserDto

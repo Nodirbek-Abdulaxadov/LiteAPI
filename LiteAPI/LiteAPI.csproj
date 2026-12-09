@@ -23,6 +23,9 @@
 			<Pack>True</Pack>
 			<PackagePath>\</PackagePath>
 		</None>
+		<!-- Consumer defaults (server GC), as Microsoft.NET.Sdk.Web sets them. -->
+		<None Include="build\LiteAPI.Core.targets" Pack="true" PackagePath="build\" />
+		<None Include="buildTransitive\LiteAPI.Core.targets" Pack="true" PackagePath="buildTransitive\" />
 	</ItemGroup>
 
 	<!--
@@ -68,6 +71,16 @@
 
 	<ItemGroup>
 		<InternalsVisibleTo Include="LiteAPI.Tests" />
+	</ItemGroup>
+
+	<!--
+		Route source generator: built with this project, shipped in the package
+		under analyzers/dotnet/roslyn4.11/cs (compilers older than Roslyn 4.11
+		skip that folder and keep the reflection path). Not a package dependency.
+	-->
+	<ItemGroup>
+		<ProjectReference Include="..\LiteAPI.Generators\LiteAPI.Generators.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+		<None Include="..\LiteAPI.Generators\bin\$(Configuration)\netstandard2.0\LiteAPI.Generators.dll" Pack="true" PackagePath="analyzers/dotnet/roslyn4.11/cs" Visible="false" />
 	</ItemGroup>
 
 	<Target Name="CopyRustNativeToRuntimes" BeforeTargets="Build;Pack">

@@ -44,4 +44,9 @@
     public void Patch(string path, Delegate handler) => _router.Patch(Combine(path), handler);
     public void Options(string path, Delegate handler) => _router.Options(Combine(path), handler);
     public void Head(string path, Delegate handler) => _router.Head(Combine(path), handler);
+
+    /// <summary>Registration target of the LiteAPI source generator; see <see cref="Router.MapGenerated"/>.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public void MapGenerated(string method, string path, Delegate handler, Type delegateType, LiteAPI.Generated.RouteInvoker invoker)
+        => _router.MapGenerated(method, Combine(path), handler, delegateType, invoker);
 }

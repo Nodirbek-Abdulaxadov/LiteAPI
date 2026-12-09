@@ -13,8 +13,28 @@ public class RouteDefinition
     /// <summary>Per-parameter binding metadata (attributes, type kind), cached.</summary>
     internal BoundParameter[] BoundParameters { get; }
 
-    /// <summary>Compiled fast invoker for <see cref="Handler"/>; avoids per-request <see cref="Delegate.DynamicInvoke"/>.</summary>
-    internal Func<object?[], object?> Invoker { get; }
+    private Func<object?[], object?>? _invoker;
+
+    /// <summary>
+    /// Compiled fast invoker for <see cref="Handler"/>; avoids per-request
+    /// <see cref="Delegate.DynamicInvoke"/>. Compiled on first use, so routes
+    /// served by a source-generated invoker never pay for (or need)
+    /// <c>Expression.Compile</c>.
+    /// </summary>
+    internal Func<object?[], object?> Invoker => _invoker ??= DelegateInvoker.Compile(Handler);
+
+    /// <summary>
+    /// Typed binder + invoker emitted by the LiteAPI source generator for this
+    /// route, when it could generate one; null means the reflection path.
+    /// </summary>
+    internal LiteAPI.Generated.RouteInvoker? GeneratedInvoker { get; set; }
+
+    /// <summary>
+    /// True when a request to this route can need DataAnnotations validation:
+    /// it has a complex argument and the handler is not <c>[SkipValidation]</c>.
+    /// Resolved once here instead of reflecting on every request.
+    /// </summary>
+    internal bool ValidatesArguments { get; }
 
     /// <summary>Pre-split path segments; avoids <c>string.Split</c> in <c>TryMatchRoute</c>.</summary>
     internal string[] PathSegments { get; }
@@ -34,7 +54,8 @@ public class RouteDefinition
         Handler = handler;
         HandlerParameters = handler.Method.GetParameters();
         BoundParameters = BoundParameter.Build(HandlerParameters);
-        Invoker = DelegateInvoker.Compile(handler);
+        ValidatesArguments = BoundParameters.Any(p => p.IsComplexBindable)
+            && handler.Method.GetCustomAttribute<SkipValidationAttribute>() is null;
 
         PathSegments = path.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
 

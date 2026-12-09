@@ -1,12 +1,76 @@
+using System.Buffers;
+
 public class Response
 {
     public int StatusCode { get; set; } = 200;
     public string ContentType { get; set; } = "text/plain";
 
+    private byte[] _body = [];
+    // JSON helpers keep the value and serialize it when the host writes the
+    // response — straight into a pooled buffer, no intermediate byte[]. Reading
+    // Body still works: it serializes on first access.
+    private object? _deferredJson;
+    private Type? _deferredJsonType;
+    private volatile bool _hasDeferredJson;
+
     /// <summary>
     /// Buffered response body. Ignored when <see cref="StreamWriter"/> is set.
+    /// For the JSON helpers (<see cref="OkJson"/>, <see cref="Json"/>, …) the
+    /// value is serialized when the response is written, or when this property
+    /// is first read.
     /// </summary>
-    public byte[] Body { get; set; } = [];
+    public byte[] Body
+    {
+        get
+        {
+            if (_hasDeferredJson)
+            {
+                _body = JsonSerializer.SerializeToUtf8Bytes(_deferredJson, _deferredJsonType!, _jsonOptions);
+                _hasDeferredJson = false;
+            }
+            return _body;
+        }
+        set
+        {
+            _hasDeferredJson = false;
+            _deferredJson = null;
+            _deferredJsonType = null;
+            _body = value;
+        }
+    }
+
+    /// <summary>True while the body is a JSON value not serialized yet.</summary>
+    internal bool HasDeferredBody => _hasDeferredJson;
+
+    [ThreadStatic] private static Utf8JsonWriter? t_jsonWriter;
+
+    /// <summary>Serializes the deferred JSON value into <paramref name="output"/>.</summary>
+    internal void WriteDeferredBody(IBufferWriter<byte> output)
+    {
+        var writer = t_jsonWriter;
+        t_jsonWriter = null;
+        if (writer is null) writer = new Utf8JsonWriter(output);
+        else writer.Reset(output);
+        try
+        {
+            JsonSerializer.Serialize(writer, _deferredJson, _deferredJsonType!, _jsonOptions);
+            writer.Flush();
+        }
+        finally
+        {
+            writer.Reset();
+            t_jsonWriter = writer;
+        }
+    }
+
+    private static Response DeferredJson(object? value, int statusCode) => new()
+    {
+        StatusCode = statusCode,
+        ContentType = "application/json; charset=utf-8",
+        _deferredJson = value,
+        _deferredJsonType = value?.GetType() ?? typeof(object),
+        _hasDeferredJson = true
+    };
 
     /// <summary>
     /// Optional writer used by the host to stream the response body directly
@@ -27,7 +91,6 @@ public class Response
         => Body is { Length: > 0 } ? Encoding.UTF8.GetString(Body) : string.Empty;
 
     private static byte[] Encode(string text) => Encoding.UTF8.GetBytes(text);
-    private static byte[] EncodeJson(object obj) => JsonSerializer.SerializeToUtf8Bytes(obj, _jsonOptions);
 
     public static Response Html(string html, int statusCode = 200) => new()
     {
@@ -43,12 +106,7 @@ public class Response
         Body = Encode(text)
     };
 
-    public static Response OkJson(object obj) => new()
-    {
-        StatusCode = 200,
-        ContentType = "application/json; charset=utf-8",
-        Body = EncodeJson(obj)
-    };
+    public static Response OkJson(object obj) => DeferredJson(obj, 200);
 
     public static Response BadRequest(string message = "Bad Request") => new()
     {
@@ -71,19 +129,13 @@ public class Response
         Body = []
     };
 
-    public static Response Created(string location, object? obj = null) => new()
-    {
-        StatusCode = 201,
-        ContentType = "application/json; charset=utf-8",
-        Body = obj is not null ? EncodeJson(obj) : []
-    };
+    public static Response Created(string location, object? obj = null) => obj is not null
+        ? DeferredJson(obj, 201)
+        : new() { StatusCode = 201, ContentType = "application/json; charset=utf-8", Body = [] };
 
-    public static Response Accepted(string location, object? obj = null) => new()
-    {
-        StatusCode = 202,
-        ContentType = "application/json; charset=utf-8",
-        Body = obj is not null ? EncodeJson(obj) : []
-    };
+    public static Response Accepted(string location, object? obj = null) => obj is not null
+        ? DeferredJson(obj, 202)
+        : new() { StatusCode = 202, ContentType = "application/json; charset=utf-8", Body = [] };
 
     public static Response Conflict(string message = "Conflict") => new()
     {
@@ -134,12 +186,7 @@ public class Response
         Body = Encode(text)
     };
 
-    public static Response Json(object obj, int statusCode = 200) => new()
-    {
-        StatusCode = statusCode,
-        ContentType = "application/json; charset=utf-8",
-        Body = EncodeJson(obj)
-    };
+    public static Response Json(object obj, int statusCode = 200) => DeferredJson(obj, statusCode);
 
     public static Response Bytes(byte[] body, string contentType, int statusCode = 200) => new()
     {
