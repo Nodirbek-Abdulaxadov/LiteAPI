@@ -1,6 +1,6 @@
 # Changelog
 
-## [2.4.0] — Unreleased
+## [2.4.0] — 2026-12-09
 
 Throughput and tail latency of the Rust listener, measured against ASP.NET Core Minimal API with `http-framework-benchmark` (see *Performance* below).
 
