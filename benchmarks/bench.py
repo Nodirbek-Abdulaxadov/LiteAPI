@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""LiteAPI vs ASP.NET Core HTTP benchmark.
+
+Publishes the apps in this folder, then for each round starts one server at a
+time, checks every endpoint answers what the others answer, warms it up and
+measures every endpoint with bombardier. Rounds are interleaved (round 2
+starts after every framework finished round 1, in a rotated order), and the
+reported number per framework and endpoint is the median round by 2xx/s.
+
+    python3 benchmarks/bench.py                      # everything, defaults
+    python3 benchmarks/bench.py --rounds 1 --duration 5
+    python3 benchmarks/bench.py --frameworks liteapi-rust,aspnet-minimal
+
+Needs: .NET 10 SDK, bombardier (go install github.com/codesenberg/bombardier@latest),
+and for liteapi-rust the native listener built
+(cd LiteAPI/liteapi_rust && cargo build --release).
+Writes results/<date>-<os>.md (tables) and .json (every round).
+"""
+
+import argparse
+import datetime
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+
+# name -> (project folder, dll, extra args, label)
+FRAMEWORKS = {
+    "aspnet-controllers": ("AspNetControllers", "AspNetControllers.dll", [], "ASP.NET Core Web API (controllers)"),
+    "aspnet-minimal": ("AspNetMinimal", "AspNetMinimal.dll", [], "ASP.NET Core Minimal API"),
+    "fastendpoints": ("AspNetFastEndpoints", "AspNetFastEndpoints.dll", [], "FastEndpoints"),
+    "liteapi": ("LiteApiApp", "LiteApiApp.dll", ["managed"], "LiteAPI (HttpListener host)"),
+    "liteapi-rust": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener)"),
+}
+
+USER_BODY = '{"name":"Jane Roe","email":"jane@example.com","age":28}'
+
+# name -> (method, path, body, expected response, description)
+ENDPOINTS = {
+    "plaintext": ("GET", "/plaintext", None, "Hello, World!", "`GET /plaintext` — 13-byte text"),
+    "json": ("GET", "/json", None, {"text": "Hello, World!"}, "`GET /json` — small JSON object"),
+    "items": ("GET", "/items", None,
+              [{"id": i, "name": f"Item {i}", "value": i * 10} for i in range(1, 101)],
+              "`GET /items` — 100-item JSON array (3.9 KB)"),
+    "route": ("GET", "/users/42", None,
+              {"id": 42, "name": "John Doe", "email": "john@example.com", "age": 30},
+              "`GET /users/{id}` — route parameter → int"),
+    "query": ("GET", "/search?q=bench&page=2", None,
+              {"query": "bench", "page": 2, "pageSize": 20, "total": 1000},
+              "`GET /search?q=&page=` — two query parameters"),
+    "body": ("POST", "/users", USER_BODY,
+             {"id": 1, "name": "Jane Roe", "email": "jane@example.com", "age": 28},
+             "`POST /users` — JSON body → object → JSON"),
+}
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def find_bombardier():
+    for cand in (os.environ.get("BOMBARDIER"), shutil.which("bombardier"),
+                 os.path.expanduser("~/go/bin/bombardier")):
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    sys.exit("bombardier not found: go install github.com/codesenberg/bombardier@latest (or set BOMBARDIER)")
+
+
+def publish_dir(project):
+    return os.path.join(HERE, project, "bin", "publish")
+
+
+def publish(projects):
+    for project in sorted(set(projects)):
+        log(f"publish {project}")
+        out = publish_dir(project)
+        shutil.rmtree(out, ignore_errors=True)
+        subprocess.run(["dotnet", "publish", os.path.join(HERE, project), "-c", "Release", "-o", out,
+                        "--nologo", "-v", "quiet"], check=True)
+
+
+def port_busy(port):
+    with socket.socket() as s:
+        s.settimeout(0.2)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def request(port, method, path, body=None, timeout=2):
+    data = body.encode() if body else None
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method)
+    if body:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, resp.read().decode()
+
+
+class Server:
+    def __init__(self, name, port, log_dir):
+        project, dll, extra, _ = FRAMEWORKS[name]
+        self.name, self.port = name, port
+        cwd = publish_dir(project)
+        if not os.path.isfile(os.path.join(cwd, dll)):
+            raise RuntimeError(f"{dll} not published (run without --no-build)")
+        if name == "liteapi-rust" and not any(f.startswith("libliteapi_rust") or f == "liteapi_rust.dll"
+                                              for f in os.listdir(cwd)):
+            raise RuntimeError("Rust listener not built: (cd LiteAPI/liteapi_rust && cargo build --release)")
+        env = dict(os.environ, PORT=str(port))
+        self.log_path = os.path.join(log_dir, f"{name}.log")
+        self.log_file = open(self.log_path, "w")
+        self.proc = subprocess.Popen(["dotnet", dll, *extra], cwd=cwd, env=env, stdout=self.log_file,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+
+    def wait_ready(self, timeout=30):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                break
+            try:
+                if request(self.port, "GET", "/plaintext", timeout=1)[0] == 200:
+                    return
+            except OSError:
+                pass
+            time.sleep(0.2)
+        raise RuntimeError(f"{self.name} did not start, see {self.log_path}")
+
+    def stop(self):
+        if self.proc.poll() is None:
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+                self.proc.wait()
+        self.log_file.close()
+        for _ in range(50):
+            if not port_busy(self.port):
+                return
+            time.sleep(0.1)
+
+
+def verify(name, port, endpoints):
+    """Every framework must return the same status and body, or the numbers mean nothing."""
+    for ep in endpoints:
+        method, path, body, expected, _ = ENDPOINTS[ep]
+        status, text = request(port, method, path, body)
+        got = text if isinstance(expected, str) else json.loads(text)
+        if status != 200 or got != expected:
+            raise RuntimeError(f"{name} {method} {path}: status {status}, body {text[:200]!r}")
+
+
+def bombard(bomb, port, ep, connections, duration, quiet=False):
+    method, path, body, _, _ = ENDPOINTS[ep]
+    cmd = [bomb, "-c", str(connections), "-d", f"{duration}s", "-t", "5s", "-l", "-p", "r", "-o", "json"]
+    if body:
+        cmd += ["-m", method, "-H", "Content-Type: application/json", "-b", body]
+    cmd.append(f"http://127.0.0.1:{port}{path}")
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    if quiet:
+        return None
+    line = [l for l in out.splitlines() if l.startswith("{")][-1]
+    r = json.loads(line)["result"]
+    pct = r["latency"]["percentiles"]
+    return {
+        "ok_per_sec": r["req2xx"] / r["timeTakenSeconds"],
+        "req2xx": r["req2xx"],
+        "non2xx": r["req1xx"] + r["req3xx"] + r["req4xx"] + r["req5xx"],
+        "errors": r["others"],
+        "p50_ms": pct["50"] / 1000, "p90_ms": pct["90"] / 1000, "p99_ms": pct["99"] / 1000,
+    }
+
+
+def run(args):
+    bomb = find_bombardier()
+    frameworks = args.frameworks.split(",") if args.frameworks else list(FRAMEWORKS)
+    endpoints = args.endpoints.split(",") if args.endpoints else list(ENDPOINTS)
+    for n in frameworks:
+        if n not in FRAMEWORKS:
+            sys.exit(f"unknown framework {n}; known: {', '.join(FRAMEWORKS)}")
+    for e in endpoints:
+        if e not in ENDPOINTS:
+            sys.exit(f"unknown endpoint {e}; known: {', '.join(ENDPOINTS)}")
+    if port_busy(args.port):
+        sys.exit(f"port {args.port} is in use (pick another with --port)")
+    if not args.no_build:
+        publish(FRAMEWORKS[n][0] for n in frameworks)
+
+    log_dir = tempfile.mkdtemp(prefix="liteapi-bench-")
+    rounds = {n: {e: [] for e in endpoints} for n in frameworks}
+    failed = {}
+    for r in range(args.rounds):
+        order = frameworks[r % len(frameworks):] + frameworks[:r % len(frameworks)]
+        for name in order:
+            if name in failed:
+                continue
+            log(f"round {r + 1}/{args.rounds}  {name}")
+            server = Server(name, args.port, log_dir)
+            try:
+                server.wait_ready()
+                verify(name, args.port, endpoints)
+                for ep in endpoints:
+                    bombard(bomb, args.port, ep, min(64, args.connections), args.warmup, quiet=True)
+                for ep in endpoints:
+                    res = bombard(bomb, args.port, ep, args.connections, args.duration)
+                    rounds[name][ep].append(res)
+                    log(f"  {ep:<10} {res['ok_per_sec']:>12,.0f} 2xx/s   p50 {res['p50_ms']:.2f} ms   "
+                        f"p99 {res['p99_ms']:.2f} ms" + (f"   non-2xx {res['non2xx']} errors {res['errors']}"
+                                                         if res["non2xx"] or res["errors"] else ""))
+            except (RuntimeError, OSError, subprocess.CalledProcessError) as ex:
+                failed[name] = str(ex)
+                log(f"  FAILED: {ex}")
+            finally:
+                server.stop()
+    return frameworks, endpoints, rounds, failed
+
+
+def median_run(runs):
+    """The round with the median 2xx/s (the lower middle one for an even count)."""
+    ordered = sorted(runs, key=lambda x: x["ok_per_sec"])
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def environment():
+    def first(cmd, pattern=None):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True).stdout + ""
+        except OSError:
+            return "?"
+        if pattern:
+            found = re.findall(pattern, out)
+            return found[-1] if found else "?"
+        return out.strip().splitlines()[0] if out.strip() else "?"
+
+    cpu = "?"
+    if os.path.exists("/proc/cpuinfo"):
+        m = re.search(r"model name\s*:\s*(.+)", open("/proc/cpuinfo").read())
+        cpu = m.group(1).strip() if m else cpu
+    os_name = platform.platform()
+    if os.path.exists("/etc/os-release"):
+        m = re.search(r'PRETTY_NAME="([^"]+)"', open("/etc/os-release").read())
+        os_name = f"{m.group(1)}, kernel {platform.release()}" if m else os_name
+    fe = re.search(r'Include="FastEndpoints" Version="([^"]+)"',
+                   open(os.path.join(HERE, "AspNetFastEndpoints", "AspNetFastEndpoints.csproj")).read())
+    lite = re.search(r"<Version>([^<]+)</Version>", open(os.path.join(REPO, "Directory.Build.props")).read())
+    commit = first(["git", "-C", REPO, "rev-parse", "--short", "HEAD"])
+    dirty = first(["git", "-C", REPO, "status", "--porcelain", "--", "LiteAPI", "LiteAPI.Generators"])
+    return {
+        "date": datetime.date.today().isoformat(),
+        "cpu": f"{cpu} ({os.cpu_count()} logical cores)",
+        "os": os_name,
+        "dotnet": "ASP.NET Core " + first(["dotnet", "--list-runtimes"], r"Microsoft\.AspNetCore\.App (10\.[\d.]+)"),
+        "fastendpoints": fe.group(1) if fe else "?",
+        "liteapi": f"{lite.group(1) if lite else '?'} (repo source, {commit}{', modified' if dirty != '?' else ''})",
+        "bombardier": first([find_bombardier(), "--version"], r"version (v?\d[\w.]*)").replace("?", ""),
+    }
+
+
+def report(args, frameworks, endpoints, rounds, failed, env):
+    med = {n: {e: median_run(rounds[n][e]) for e in endpoints if rounds[n][e]} for n in frameworks}
+    names = [n for n in frameworks if med[n]]
+    # Per endpoint, fastest first; the rating orders by average place, then by total RPS.
+    ranked = {e: sorted((n for n in names if e in med[n]), key=lambda n: -med[n][e]["ok_per_sec"])
+              for e in endpoints}
+    places = {n: [ranked[e].index(n) + 1 for e in endpoints if n in ranked[e]] for n in names}
+    total = {n: sum(d["ok_per_sec"] for d in med[n].values()) for n in names}
+    order = sorted(names, key=lambda n: (statistics.mean(places[n]), -total[n]))
+    best_p99 = {e: min((med[n][e]["p99_ms"] for n in ranked[e]), default=0) for e in endpoints}
+
+    out = [f"# LiteAPI vs ASP.NET Core — {env['date']}", ""]
+    out += [f"- **Machine:** {env['cpu']}, {env['os']}",
+            f"- **Runtime:** {env['dotnet']} (all apps target net10.0)",
+            f"- **LiteAPI:** {env['liteapi']}; **FastEndpoints:** {env['fastendpoints']}",
+            f"- **Load:** bombardier {env['bombardier']}".rstrip() + f", {args.connections} connections, "
+            f"{args.duration} s per endpoint after a {args.warmup} s warm-up, HTTP/1.1 keep-alive over loopback "
+            f"(client and server on the same machine)",
+            f"- **Rounds:** {args.rounds}, interleaved; each cell is the median round by RPS",
+            "- **RPS** = 2xx responses per second", ""]
+
+    out += ["## Rating (RPS)", ""]
+    out.append("| # | Framework | Avg place | " + " | ".join(f"`{e}`" for e in endpoints) + " |")
+    out.append("|---:|---|---:|" + "---:|" * len(endpoints))
+    for i, n in enumerate(order, 1):
+        cells = []
+        for e in endpoints:
+            if e not in med[n]:
+                cells.append("—")
+                continue
+            s = f"{med[n][e]['ok_per_sec']:,.0f}"
+            cells.append(f"**{s}**" if ranked[e][0] == n else s)
+        out.append(f"| {i} | {FRAMEWORKS[n][3]} | {statistics.mean(places[n]):.1f} | " + " | ".join(cells) + " |")
+    out.append("")
+
+    out += ["## Latency (p50 / p99, ms)", ""]
+    out.append("| # | Framework | " + " | ".join(f"`{e}`" for e in endpoints) + " |")
+    out.append("|---:|---|" + "---:|" * len(endpoints))
+    for i, n in enumerate(order, 1):
+        cells = []
+        for e in endpoints:
+            if e not in med[n]:
+                cells.append("—")
+                continue
+            d = med[n][e]
+            p99 = f"{d['p99_ms']:.2f}"
+            cells.append(f"{d['p50_ms']:.2f} / " + (f"**{p99}**" if d["p99_ms"] == best_p99[e] else p99))
+        out.append(f"| {i} | {FRAMEWORKS[n][3]} | " + " | ".join(cells) + " |")
+    out.append("")
+
+    out += ["## Per endpoint", ""]
+    for e in endpoints:
+        out += [f"### {ENDPOINTS[e][4]}", "",
+                "| # | Framework | RPS | p50 (ms) | p90 (ms) | p99 (ms) |",
+                "|---:|---|---:|---:|---:|---:|"]
+        for i, n in enumerate(ranked[e], 1):
+            d = med[n][e]
+            out.append(f"| {i} | {FRAMEWORKS[n][3]} | {d['ok_per_sec']:,.0f} | {d['p50_ms']:.2f} | "
+                       f"{d['p90_ms']:.2f} | {d['p99_ms']:.2f} |")
+        out.append("")
+
+    if args.rounds > 1:
+        out += ["## Spread across rounds (RPS min – max)", ""]
+        out.append("| Framework | " + " | ".join(f"`{e}`" for e in endpoints) + " |")
+        out.append("|---|" + "---:|" * len(endpoints))
+        for n in order:
+            cells = []
+            for e in endpoints:
+                vals = [x["ok_per_sec"] for x in rounds[n][e]]
+                cells.append(f"{min(vals):,.0f} – {max(vals):,.0f}" if vals else "—")
+            out.append(f"| {FRAMEWORKS[n][3]} | " + " | ".join(cells) + " |")
+        out.append("")
+
+    bad = [(n, e, x) for n in frameworks for e in endpoints for x in rounds[n][e] if x["non2xx"] or x["errors"]]
+    if bad or failed:
+        out += ["## Problems", ""]
+        out += [f"- {FRAMEWORKS[n][3]} `{e}`: {x['non2xx']} non-2xx, {x['errors']} client errors" for n, e, x in bad]
+        out += [f"- {FRAMEWORKS[n][3]}: {msg}" for n, msg in failed.items()]
+        out.append("")
+    return "\n".join(out)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--frameworks", help=f"comma list (default all): {', '.join(FRAMEWORKS)}")
+    p.add_argument("--endpoints", help=f"comma list (default all): {', '.join(ENDPOINTS)}")
+    p.add_argument("--connections", type=int, default=256)
+    p.add_argument("--duration", type=int, default=10, help="seconds per endpoint")
+    p.add_argument("--warmup", type=int, default=3, help="seconds per endpoint before measuring")
+    p.add_argument("--rounds", type=int, default=3)
+    p.add_argument("--port", type=int, default=5080)
+    p.add_argument("--no-build", action="store_true", help="use the existing bin/publish folders")
+    p.add_argument("--out", help="results file stem (default results/<date>-<os>)")
+    args = p.parse_args()
+
+    frameworks, endpoints, rounds, failed = run(args)
+    env = environment()
+    md = report(args, frameworks, endpoints, rounds, failed, env)
+    stem = args.out or os.path.join(HERE, "results", f"{env['date']}-{platform.system().lower()}")
+    os.makedirs(os.path.dirname(os.path.abspath(stem)), exist_ok=True)
+    with open(stem + ".md", "w") as f:
+        f.write(md)
+    with open(stem + ".json", "w") as f:
+        json.dump({"environment": env, "settings": vars(args), "rounds": rounds, "failed": failed}, f, indent=1)
+    log("\n" + md)
+    log(f"written {stem}.md and {stem}.json")
+
+
+if __name__ == "__main__":
+    main()

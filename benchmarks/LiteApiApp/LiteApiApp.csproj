@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Builds against the repo's LiteAPI sources (not the NuGet package) and wires
+    them up the way the package does: the route generator as an analyzer and
+    the package's build targets (Server GC, InterceptorsNamespaces).
+    The Rust listener needs ../../LiteAPI/runtimes/<rid>/native/ built first.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Models.cs" Link="Models.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\LiteAPI\LiteAPI.csproj" />
+    <ProjectReference Include="..\..\LiteAPI.Generators\LiteAPI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Import Project="..\..\LiteAPI\build\LiteAPI.Core.targets" />
+
+</Project>

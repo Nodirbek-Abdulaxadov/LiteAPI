@@ -1,0 +1,85 @@
+# Benchmarks: LiteAPI vs ASP.NET Core
+
+HTTP throughput and latency of LiteAPI (both hosts) next to the usual ASP.NET Core
+ways of writing an API, on the same six endpoints:
+
+| Name | App | What it is |
+|---|---|---|
+| `aspnet-controllers` | `AspNetControllers/` | ASP.NET Core Web API, `[ApiController]` controllers |
+| `aspnet-minimal` | `AspNetMinimal/` | ASP.NET Core Minimal API |
+| `fastendpoints` | `AspNetFastEndpoints/` | [FastEndpoints](https://fast-endpoints.com) on ASP.NET Core |
+| `liteapi` | `LiteApiApp/` (`managed`) | LiteAPI on its `HttpListener` host (`app.Run()`) |
+| `liteapi-rust` | `LiteApiApp/` (`rust`) | LiteAPI on the Rust listener (`app.RunWithRust()`) |
+
+| Endpoint | Request | Exercises |
+|---|---|---|
+| `plaintext` | `GET /plaintext` | routing + a 13-byte text response |
+| `json` | `GET /json` | serializing a small object |
+| `items` | `GET /items` | serializing a 100-item array (3.9 KB) |
+| `route` | `GET /users/42` | route parameter → `int` |
+| `query` | `GET /search?q=bench&page=2` | two query parameters (`string`, `int`) |
+| `body` | `POST /users` + JSON | reading and deserializing a JSON body, serializing the answer |
+
+## Running
+
+```bash
+# once: the Rust listener and bombardier
+(cd LiteAPI/liteapi_rust && cargo build --release)
+go install github.com/codesenberg/bombardier@latest
+
+python3 benchmarks/bench.py                         # all apps, all endpoints, 3 rounds × 10 s
+python3 benchmarks/bench.py --rounds 1 --duration 5 # quick look
+python3 benchmarks/bench.py --frameworks liteapi-rust,aspnet-minimal --endpoints json,body
+```
+
+Options: `--connections` (256), `--duration` (10 s per endpoint), `--warmup` (3 s per endpoint),
+`--rounds` (3), `--port` (5080), `--no-build` (reuse `*/bin/publish`), `--out` (result file stem).
+
+The script publishes every app in Release, then per round starts one server at a time,
+checks that every endpoint returns exactly the expected status and body, warms each
+endpoint up, measures it with bombardier and stops the server. Rounds are interleaved
+and rotate the start order; each reported cell is the median round by 2xx/s.
+Results go to `results/<date>-<os>.md` (tables) and `.json` (every round).
+
+## Keeping it fair
+
+- Every app serves the same types from `Shared/Models.cs` and must produce identical
+  responses before it is measured (the script aborts that app otherwise).
+- Each framework runs with its defaults. The one change: the ASP.NET Core apps clear the
+  logging providers (`builder.Logging.ClearProviders()`), since without an
+  `appsettings.json` they would log every request; LiteAPI has no per-request logging.
+- Server GC everywhere: the default of the Web SDK, and for LiteAPI the default set by its
+  package's `build/LiteAPI.Core.targets`, which `LiteApiApp.csproj` imports.
+- LiteAPI is built from this repo's sources, wired up like the NuGet package (route source
+  generator on, its default). Minimal API's Request Delegate Generator stays off, its
+  default outside Native AOT. FastEndpoints endpoints are `AllowAnonymous()` (it is secure
+  by default and these apps have no authentication).
+- HTTP/1.1 keep-alive over loopback; bombardier runs on the same machine and takes CPU
+  from the server, so absolute numbers depend on the machine; compare frameworks within one run.
+  Nothing here covers HTTPS, HTTP/2 or HTTP/3, which only Kestrel offers.
+
+## Latest results
+
+[`results/2026-12-10-linux.md`](results/2026-12-10-linux.md) (also p90 and the spread of rounds):
+Intel Core Ultra 7 265KF (20 cores), Ubuntu 26.04.1, ASP.NET Core 10.0.13, LiteAPI 2.4.0,
+FastEndpoints 9.0.0; 256 connections, 3 rounds × 10 s, median round. RPS = 2xx responses per second.
+
+**Rating (RPS)**
+
+| # | Framework | `plaintext` | `json` | `items` | `route` | `query` | `body` |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | LiteAPI (Rust listener) | **1,048,923** | **1,060,214** | **713,353** | **1,042,234** | **1,008,811** | **976,915** |
+| 2 | ASP.NET Core Minimal API | 908,094 | 887,613 | 612,017 | 836,420 | 855,158 | 804,750 |
+| 3 | FastEndpoints | 850,894 | 828,872 | 585,194 | 786,102 | 799,017 | 736,566 |
+| 4 | ASP.NET Core Web API (controllers) | 806,097 | 788,890 | 557,280 | 696,671 | 688,769 | 621,970 |
+| 5 | LiteAPI (HttpListener host) | 438,553 | 429,232 | 411,144 | 405,204 | 381,618 | 143,625 |
+
+**Latency (p50 / p99, ms)**
+
+| # | Framework | `plaintext` | `json` | `items` | `route` | `query` | `body` |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | LiteAPI (Rust listener) | 0.20 / **0.83** | 0.20 / **0.81** | 0.32 / **1.08** | 0.20 / **0.81** | 0.21 / **0.79** | 0.22 / **0.82** |
+| 2 | ASP.NET Core Minimal API | 0.25 / 1.02 | 0.26 / 1.05 | 0.38 / 1.40 | 0.26 / 1.16 | 0.26 / 1.05 | 0.28 / 1.11 |
+| 3 | FastEndpoints | 0.27 / 1.06 | 0.27 / 1.07 | 0.39 / 1.46 | 0.28 / 1.25 | 0.28 / 1.13 | 0.31 / 1.17 |
+| 4 | ASP.NET Core Web API (controllers) | 0.28 / 1.11 | 0.28 / 1.14 | 0.42 / 1.45 | 0.32 / 1.31 | 0.33 / 1.27 | 0.36 / 1.41 |
+| 5 | LiteAPI (HttpListener host) | 0.49 / 2.55 | 0.49 / 2.85 | 0.51 / 3.40 | 0.50 / 3.76 | 0.51 / 4.37 | 0.72 / 6.07 |
