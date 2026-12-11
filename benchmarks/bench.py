@@ -199,6 +199,7 @@ def bombard(bomb, port, ep, connections, duration, quiet=False):
         "req2xx": r["req2xx"],
         "non2xx": r["req1xx"] + r["req3xx"] + r["req4xx"] + r["req5xx"],
         "errors": r["others"],
+        "error_kinds": {e["description"]: e["count"] for e in r.get("errors") or []},
         "p50_ms": pct["50"] / 1000, "p90_ms": pct["90"] / 1000, "p99_ms": pct["99"] / 1000,
     }
 
@@ -253,6 +254,26 @@ def median_run(runs):
     return ordered[(len(ordered) - 1) // 2]
 
 
+def cpu_name():
+    if os.path.exists("/proc/cpuinfo"):
+        m = re.search(r"model name\s*:\s*(.+)", open("/proc/cpuinfo").read())
+        if m:
+            return m.group(1).strip()
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        except OSError:
+            pass
+    if sys.platform == "darwin":
+        try:
+            return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip() or "?"
+        except OSError:
+            pass
+    return platform.processor() or "?"
+
+
 def environment():
     def first(cmd, pattern=None):
         try:
@@ -264,10 +285,7 @@ def environment():
             return found[-1] if found else "?"
         return out.strip().splitlines()[0] if out.strip() else "?"
 
-    cpu = "?"
-    if os.path.exists("/proc/cpuinfo"):
-        m = re.search(r"model name\s*:\s*(.+)", open("/proc/cpuinfo").read())
-        cpu = m.group(1).strip() if m else cpu
+    cpu = cpu_name()
     os_name = platform.platform()
     if os.path.exists("/etc/os-release"):
         m = re.search(r'PRETTY_NAME="([^"]+)"', open("/etc/os-release").read())
@@ -284,6 +302,7 @@ def environment():
         "dotnet": "ASP.NET Core " + first(["dotnet", "--list-runtimes"], r"Microsoft\.AspNetCore\.App (10\.[\d.]+)"),
         "fastendpoints": fe.group(1) if fe else "?",
         "liteapi": f"{lite.group(1) if lite else '?'} (repo source, {commit}{', modified' if dirty != '?' else ''})",
+        "rust_env": " ".join(f"{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith("LITEAPI_RUST_")),
         "bombardier": first([find_bombardier(), "--version"], r"version (v?\d[\w.]*)").replace("?", ""),
     }
 
@@ -307,6 +326,7 @@ def report(args, frameworks, endpoints, rounds, failed, env):
             f"{args.duration} s per endpoint after a {args.warmup} s warm-up, HTTP/1.1 keep-alive over loopback "
             f"(client and server on the same machine)",
             f"- **Rounds:** {args.rounds}, interleaved; each cell is the median round by RPS",
+            *([f"- **Rust listener environment:** `{env['rust_env']}`"] if env.get("rust_env") else []),
             "- **RPS** = 2xx responses per second", ""]
 
     out += ["## Rating (RPS)", ""]
@@ -364,7 +384,9 @@ def report(args, frameworks, endpoints, rounds, failed, env):
     bad = [(n, e, x) for n in frameworks for e in endpoints for x in rounds[n][e] if x["non2xx"] or x["errors"]]
     if bad or failed:
         out += ["## Problems", ""]
-        out += [f"- {FRAMEWORKS[n][3]} `{e}`: {x['non2xx']} non-2xx, {x['errors']} client errors" for n, e, x in bad]
+        out += [f"- {FRAMEWORKS[n][3]} `{e}`: {x['non2xx']} non-2xx, {x['errors']} client errors"
+                + "".join(f"; {count} × {kind}" for kind, count in x.get("error_kinds", {}).items())
+                for n, e, x in bad]
         out += [f"- {FRAMEWORKS[n][3]}: {msg}" for n, msg in failed.items()]
         out.append("")
     return "\n".join(out)

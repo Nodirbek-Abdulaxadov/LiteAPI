@@ -102,3 +102,23 @@ six endpoints, 3 rounds × 10 s.
 With handlers run on the I/O threads on both servers (Kestrel `UnsafePreferInlineScheduling`, Rust
 `RunHandlersInline`), Minimal API made 1,126,653 vs 1,024,800 RPS with p99 0.73 vs 2.63 ms
 ([`results/2026-12-11-linux-iserver.md`](results/2026-12-11-linux-iserver.md), first prototype).
+
+**Windows** — [`results/2026-12-11-windows.md`](results/2026-12-11-windows.md): the same machine
+under Windows 11, Rust listener with the shared runtime. Every app on the Rust listener topped out
+at ~250k RPS (average of the six endpoints: Minimal API 258,986, controllers 269,917, LiteAPI
+253,384) against Kestrel's 760,038 (Minimal API) and 714,248 (controllers): about 3× slower. More I/O threads or
+connections did not move it ([`…-windows-threads-*.md`](results/)). Latency figures from Windows
+are not usable: bombardier's clock there moves in ~1 ms steps (Kestrel shows p50 = 0.00 ms).
+
+**Runtime layout (Linux)** — `LITEAPI_RUST_RUNTIME`, 10 I/O threads, average of the six endpoints
+([`shared`](results/2026-12-11-linux-runtime-shared.md), [`sharded`](results/2026-12-11-linux-runtime-sharded.md)):
+
+| Variant | shared RPS | sharded RPS | shared p50 / p99 (ms) | sharded p50 / p99 (ms) |
+|---|---:|---:|---:|---:|
+| Minimal API on the Rust listener | 751,115 | **1,032,035** | 0.29 / **1.22** | **0.13** / 1.87 |
+| LiteAPI (Rust listener) | 790,850 | **1,057,062** | 0.28 / **1.14** | **0.14** / 1.68 |
+| Kestrel Minimal API (same runs) | 687,596 | 691,470 | | |
+
+Sharded is the default on Windows only; on Linux it trades p99 for throughput (opt in with
+`LITEAPI_RUST_RUNTIME=sharded`).
+

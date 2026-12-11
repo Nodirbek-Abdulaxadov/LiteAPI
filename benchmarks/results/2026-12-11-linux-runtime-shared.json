@@ -1,0 +1,608 @@
+{
+ "environment": {
+  "date": "2026-12-11",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265KF (20 logical cores)",
+  "os": "Ubuntu 26.04.1 LTS, kernel 7.0.0-48-generic",
+  "dotnet": "ASP.NET Core 10.0.13",
+  "fastendpoints": "9.0.0",
+  "liteapi": "2.4.0 (repo source, 983ea1c, modified)",
+  "rust_env": "LITEAPI_RUST_RUNTIME=shared",
+  "bombardier": ""
+ },
+ "settings": {
+  "frameworks": "aspnet-minimal,aspnet-minimal-rust,liteapi-rust",
+  "endpoints": null,
+  "connections": 256,
+  "duration": 10,
+  "warmup": 3,
+  "rounds": 3,
+  "port": 5080,
+  "no_build": false,
+  "out": "/tmp/liteapi-bench-mode-shared"
+ },
+ "rounds": {
+  "aspnet-minimal": {
+   "plaintext": [
+    {
+     "ok_per_sec": 831595.4209881456,
+     "req2xx": 8316067,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.28,
+     "p90_ms": 0.501,
+     "p99_ms": 0.969
+    },
+    {
+     "ok_per_sec": 806539.3334253113,
+     "req2xx": 8065679,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.287,
+     "p90_ms": 0.522,
+     "p99_ms": 1.004
+    },
+    {
+     "ok_per_sec": 805416.7661006363,
+     "req2xx": 8055510,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.289,
+     "p90_ms": 0.519,
+     "p99_ms": 1.01
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 803762.6044453655,
+     "req2xx": 8037783,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.287,
+     "p90_ms": 0.524,
+     "p99_ms": 1.026
+    },
+    {
+     "ok_per_sec": 779952.707895075,
+     "req2xx": 7799583,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.293,
+     "p90_ms": 0.547,
+     "p99_ms": 1.056
+    },
+    {
+     "ok_per_sec": 736615.7984847145,
+     "req2xx": 7366625,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.311,
+     "p90_ms": 0.575,
+     "p99_ms": 1.107
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 512684.04604944395,
+     "req2xx": 5127428,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.444,
+     "p90_ms": 0.826,
+     "p99_ms": 1.522
+    },
+    {
+     "ok_per_sec": 519913.0286178523,
+     "req2xx": 5199249,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.438,
+     "p90_ms": 0.811,
+     "p99_ms": 1.552
+    },
+    {
+     "ok_per_sec": 504481.8657685339,
+     "req2xx": 5045330,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.449,
+     "p90_ms": 0.848,
+     "p99_ms": 1.588
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 711934.4880046465,
+     "req2xx": 7119519,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.312,
+     "p90_ms": 0.607,
+     "p99_ms": 1.254
+    },
+    {
+     "ok_per_sec": 767307.3676913597,
+     "req2xx": 7673124,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.291,
+     "p90_ms": 0.569,
+     "p99_ms": 1.182
+    },
+    {
+     "ok_per_sec": 701377.3761593611,
+     "req2xx": 7013936,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.318,
+     "p90_ms": 0.619,
+     "p99_ms": 1.252
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 665854.5078894746,
+     "req2xx": 6658771,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.339,
+     "p90_ms": 0.637,
+     "p99_ms": 1.264
+    },
+    {
+     "ok_per_sec": 742902.7351004177,
+     "req2xx": 7429146,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.304,
+     "p90_ms": 0.586,
+     "p99_ms": 1.123
+    },
+    {
+     "ok_per_sec": 642563.658034762,
+     "req2xx": 6426208,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.349,
+     "p90_ms": 0.676,
+     "p99_ms": 1.282
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 648611.1610618815,
+     "req2xx": 6486228,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.343,
+     "p90_ms": 0.663,
+     "p99_ms": 1.407
+    },
+    {
+     "ok_per_sec": 684369.5356476152,
+     "req2xx": 6843800,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.329,
+     "p90_ms": 0.633,
+     "p99_ms": 1.243
+    },
+    {
+     "ok_per_sec": 634453.0582315865,
+     "req2xx": 6344616,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.354,
+     "p90_ms": 0.689,
+     "p99_ms": 1.33
+    }
+   ]
+  },
+  "aspnet-minimal-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 922323.3263961684,
+     "req2xx": 9223806,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.23,
+     "p90_ms": 0.481,
+     "p99_ms": 0.942
+    },
+    {
+     "ok_per_sec": 864944.5945241485,
+     "req2xx": 8650169,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.241,
+     "p90_ms": 0.506,
+     "p99_ms": 1.014
+    },
+    {
+     "ok_per_sec": 893914.1430455422,
+     "req2xx": 8939201,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.235,
+     "p90_ms": 0.501,
+     "p99_ms": 0.989
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 537494.0521614148,
+     "req2xx": 5375083,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.282,
+     "p90_ms": 0.777,
+     "p99_ms": 4.368
+    },
+    {
+     "ok_per_sec": 855292.165741621,
+     "req2xx": 8553186,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.245,
+     "p90_ms": 0.522,
+     "p99_ms": 1.038
+    },
+    {
+     "ok_per_sec": 874826.6829645812,
+     "req2xx": 8748725,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.237,
+     "p90_ms": 0.518,
+     "p99_ms": 1.031
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 456927.12485574733,
+     "req2xx": 4571191,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.416,
+     "p90_ms": 0.846,
+     "p99_ms": 4.006
+    },
+    {
+     "ok_per_sec": 552011.8715809443,
+     "req2xx": 5520276,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.405,
+     "p90_ms": 0.76,
+     "p99_ms": 1.357
+    },
+    {
+     "ok_per_sec": 539171.8154707144,
+     "req2xx": 5391873,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.416,
+     "p90_ms": 0.77,
+     "p99_ms": 1.426
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 473465.12871500634,
+     "req2xx": 4734702,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.286,
+     "p90_ms": 0.838,
+     "p99_ms": 5.274
+    },
+    {
+     "ok_per_sec": 881468.9318946459,
+     "req2xx": 8814761,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.239,
+     "p90_ms": 0.504,
+     "p99_ms": 0.98
+    },
+    {
+     "ok_per_sec": 745761.1793826885,
+     "req2xx": 7457742,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.278,
+     "p90_ms": 0.609,
+     "p99_ms": 1.218
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 467639.4313814279,
+     "req2xx": 4676802,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.275,
+     "p90_ms": 0.81,
+     "p99_ms": 5.686
+    },
+    {
+     "ok_per_sec": 819622.8530346103,
+     "req2xx": 8196297,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.253,
+     "p90_ms": 0.548,
+     "p99_ms": 1.111
+    },
+    {
+     "ok_per_sec": 779469.8776303192,
+     "req2xx": 7794803,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.266,
+     "p90_ms": 0.575,
+     "p99_ms": 1.177
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 693081.9666682178,
+     "req2xx": 6930920,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.286,
+     "p90_ms": 0.628,
+     "p99_ms": 1.444
+    },
+    {
+     "ok_per_sec": 677141.5276348811,
+     "req2xx": 6771542,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.295,
+     "p90_ms": 0.607,
+     "p99_ms": 1.4
+    },
+    {
+     "ok_per_sec": 798466.6490234165,
+     "req2xx": 7985033,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.266,
+     "p90_ms": 0.561,
+     "p99_ms": 1.051
+    }
+   ]
+  },
+  "liteapi-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 861694.1989155135,
+     "req2xx": 8617034,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.236,
+     "p90_ms": 0.507,
+     "p99_ms": 1.086
+    },
+    {
+     "ok_per_sec": 849616.8210339148,
+     "req2xx": 8496651,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.245,
+     "p90_ms": 0.53,
+     "p99_ms": 1.087
+    },
+    {
+     "ok_per_sec": 898646.3099608523,
+     "req2xx": 8986645,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.232,
+     "p90_ms": 0.498,
+     "p99_ms": 1.012
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 844769.8058440805,
+     "req2xx": 8448190,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.241,
+     "p90_ms": 0.527,
+     "p99_ms": 1.107
+    },
+    {
+     "ok_per_sec": 807451.574820065,
+     "req2xx": 8074680,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.257,
+     "p90_ms": 0.556,
+     "p99_ms": 1.155
+    },
+    {
+     "ok_per_sec": 711412.4578782624,
+     "req2xx": 7118022,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.26,
+     "p90_ms": 0.597,
+     "p99_ms": 2.21
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 598580.2937360605,
+     "req2xx": 5986391,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.378,
+     "p90_ms": 0.698,
+     "p99_ms": 1.192
+    },
+    {
+     "ok_per_sec": 516531.29004819476,
+     "req2xx": 5165501,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.432,
+     "p90_ms": 0.815,
+     "p99_ms": 1.477
+    },
+    {
+     "ok_per_sec": 439749.814890464,
+     "req2xx": 4398169,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.414,
+     "p90_ms": 0.855,
+     "p99_ms": 4.78
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 777981.7933223187,
+     "req2xx": 7780073,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.261,
+     "p90_ms": 0.576,
+     "p99_ms": 1.253
+    },
+    {
+     "ok_per_sec": 822431.9366785331,
+     "req2xx": 8224660,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.252,
+     "p90_ms": 0.548,
+     "p99_ms": 1.105
+    },
+    {
+     "ok_per_sec": 917178.1347306385,
+     "req2xx": 9172548,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.23,
+     "p90_ms": 0.491,
+     "p99_ms": 0.92
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 782681.9834066452,
+     "req2xx": 7827016,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.26,
+     "p90_ms": 0.559,
+     "p99_ms": 1.265
+    },
+    {
+     "ok_per_sec": 868861.3769583062,
+     "req2xx": 8688763,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.242,
+     "p90_ms": 0.516,
+     "p99_ms": 1.013
+    },
+    {
+     "ok_per_sec": 905337.6613874697,
+     "req2xx": 9053460,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.232,
+     "p90_ms": 0.499,
+     "p99_ms": 0.954
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 868127.959704322,
+     "req2xx": 8681875,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.241,
+     "p90_ms": 0.521,
+     "p99_ms": 1.013
+    },
+    {
+     "ok_per_sec": 874674.9101587444,
+     "req2xx": 8746824,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.239,
+     "p90_ms": 0.513,
+     "p99_ms": 0.983
+    },
+    {
+     "ok_per_sec": 847464.874787532,
+     "req2xx": 8474699,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.245,
+     "p90_ms": 0.531,
+     "p99_ms": 1.039
+    }
+   ]
+  }
+ },
+ "failed": {}
+}
