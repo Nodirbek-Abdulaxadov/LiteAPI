@@ -1,0 +1,93 @@
+{
+ "environment": {
+  "date": "2026-12-11",
+  "cpu": "? (20 logical cores)",
+  "os": "Windows-11-10.0.28000-SP0",
+  "dotnet": "ASP.NET Core 10.0.12",
+  "fastendpoints": "9.0.0",
+  "liteapi": "2.4.0 (repo source, 46ad8a2)",
+  "bombardier": ""
+ },
+ "settings": {
+  "frameworks": "aspnet-minimal-rust",
+  "endpoints": null,
+  "connections": 256,
+  "duration": 10,
+  "warmup": 3,
+  "rounds": 1,
+  "port": 5080,
+  "no_build": true,
+  "out": "benchmarks\\results\\2026-12-11-windows-threads-5"
+ },
+ "rounds": {
+  "aspnet-minimal-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 272700.49710841675,
+     "req2xx": 2727266,
+     "non2xx": 0,
+     "errors": 0,
+     "p50_ms": 1.035,
+     "p90_ms": 1.569,
+     "p99_ms": 2.136
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 240774.99672677738,
+     "req2xx": 2407954,
+     "non2xx": 0,
+     "errors": 0,
+     "p50_ms": 1.04,
+     "p90_ms": 1.661,
+     "p99_ms": 3.65
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 271011.40853852284,
+     "req2xx": 2710409,
+     "non2xx": 0,
+     "errors": 0,
+     "p50_ms": 1.035,
+     "p90_ms": 1.557,
+     "p99_ms": 2.077
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 264106.3384709308,
+     "req2xx": 2641308,
+     "non2xx": 0,
+     "errors": 0,
+     "p50_ms": 1.035,
+     "p90_ms": 1.575,
+     "p99_ms": 2.192
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 265858.8927213801,
+     "req2xx": 2658780,
+     "non2xx": 0,
+     "errors": 0,
+     "p50_ms": 1.032,
+     "p90_ms": 1.576,
+     "p99_ms": 2.242
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 253622.37470513696,
+     "req2xx": 2536434,
+     "non2xx": 0,
+     "errors": 0,
+     "p50_ms": 1.036,
+     "p90_ms": 1.677,
+     "p99_ms": 2.561
+    }
+   ]
+  }
+ },
+ "failed": {}
+}
