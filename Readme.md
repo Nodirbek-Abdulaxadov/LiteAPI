@@ -50,6 +50,11 @@ builder.WebHost.UseLiteRust();
 
 Plain HTTP/1.1 only (no TLS, HTTP/2, WebSockets). See [`LiteAPI.AspNetCore`](LiteAPI.AspNetCore/README.md).
 
+**Windows:** the numbers above are Linux. On the same machine under Windows 11 the Rust listener
+reached ~260k RPS against Kestrel's ~760k — about 3× slower
+([`benchmarks/results/2026-12-11-windows.md`](benchmarks/results/2026-12-11-windows.md)). Use Kestrel
+on Windows for now.
+
 ## Features
 
 - Routing with `{param}` and `{*path}`; binding from route, query, JSON body and forms

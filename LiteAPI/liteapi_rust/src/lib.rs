@@ -1,7 +1,7 @@
 //! LiteAPI native HTTP/1.1 listener — ABI v4.
 //!
-//! Rust owns the sockets: a tokio multi-thread runtime (I/O workers: half the
-//! logical cores by default) accepts connections, parses HTTP/1.1 with `httparse` and
+//! Rust owns the sockets: tokio runtimes (I/O threads: half the logical cores
+//! by default; see "Runtime layout" below) accept connections, parses HTTP/1.1 with `httparse` and
 //! hands each request to the managed host as a zero-copy [`RequestView`] that
 //! points straight into the connection's buffers. The managed side answers
 //! **asynchronously** with [`liteapi_complete`]: no thread waits for a handler,
@@ -54,6 +54,17 @@
 //! | `LITEAPI_RUST_MAX_HEADER_BYTES`  | `65536`          | Larger request line + headers get 431           |
 //! | `LITEAPI_RUST_READ_TIMEOUT_SECS` | `30`             | Time to receive one request once it has started |
 //! | `LITEAPI_RUST_IDLE_TIMEOUT_SECS` | `15`             | Keep-alive idle time between requests           |
+//! | `LITEAPI_RUST_RUNTIME`           | Windows: `sharded`, else `shared` | Runtime layout, see below      |
+//!
+//! ## Runtime layout
+//! - `shared`: one multi-thread runtime. One I/O driver serves every
+//!   connection; tasks are stolen between its threads.
+//! - `sharded`: one single-thread runtime per I/O thread, each with its own
+//!   I/O driver. The listener runs on the first; accepted connections are
+//!   dealt out round-robin and stay on their thread. On Windows, where mio
+//!   emulates readiness with AFD polls behind one completion port, a single
+//!   driver caps a shared runtime at a few hundred thousand requests per
+//!   second; separate drivers lift that cap.
 
 use std::ffi::c_void;
 use std::io;
@@ -64,8 +75,8 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use tokio::runtime::Runtime;
-use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::runtime::{Handle, Runtime};
+use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
 /// Bumped whenever a struct layout or a signature below changes. The managed
 /// host refuses to start against a native library with a different number.
@@ -185,10 +196,43 @@ pub type OnDrain = unsafe extern "C" fn(ctx: usize);
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
+/// How the I/O threads are organised; see "Runtime layout".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RuntimeMode {
+    Shared,
+    Sharded,
+}
+
+impl RuntimeMode {
+    fn resolve() -> RuntimeMode {
+        match std::env::var("LITEAPI_RUST_RUNTIME").ok().as_deref().map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("shared") => RuntimeMode::Shared,
+            Some(v) if v.eq_ignore_ascii_case("sharded") => RuntimeMode::Sharded,
+            _ => DEFAULT_RUNTIME_MODE,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            RuntimeMode::Shared => "shared",
+            RuntimeMode::Sharded => "sharded",
+        }
+    }
+}
+
+/// Windows: separate drivers (one shared driver caps throughput there). Elsewhere one
+/// shared runtime: on Linux, sharded measured ~35% more requests per second at
+/// saturation but a ~50% higher p99 (no work stealing), so it is opt-in.
+#[cfg(windows)]
+const DEFAULT_RUNTIME_MODE: RuntimeMode = RuntimeMode::Sharded;
+#[cfg(not(windows))]
+const DEFAULT_RUNTIME_MODE: RuntimeMode = RuntimeMode::Shared;
+
 #[derive(Clone)]
 struct Settings {
     addr: String,
     worker_threads: usize,
+    mode: RuntimeMode,
     max_concurrent: usize,
     max_body_bytes: u64,
     max_header_bytes: usize,
@@ -247,6 +291,7 @@ impl Settings {
             addr,
             worker_threads: pick(cfg.map_or(0, |c| c.worker_threads as u64), "LITEAPI_RUST_WORKER_THREADS", io_threads).max(1)
                 as usize,
+            mode: RuntimeMode::resolve(),
             max_concurrent: pick(cfg.map_or(0, |c| c.max_concurrent as u64), "LITEAPI_RUST_MAX_CONCURRENT", 0) as usize,
             max_body_bytes: pick(cfg.map_or(0, |c| c.max_body_bytes), "LITEAPI_RUST_MAX_BODY_BYTES", 0),
             max_header_bytes: pick(
@@ -292,9 +337,107 @@ struct Shared {
 }
 
 struct Server {
-    runtime: Runtime,
+    io: Io,
     shutdown_tx: watch::Sender<bool>,
     shared: Arc<Shared>,
+}
+
+/// The runtimes that drive the connections.
+enum Io {
+    Shared(Runtime),
+    Sharded(Vec<Shard>),
+}
+
+/// A single-thread runtime driven by its own OS thread until `stop` fires.
+struct Shard {
+    handle: Handle,
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Io {
+    fn start(mode: RuntimeMode, threads: usize) -> io::Result<Io> {
+        match mode {
+            RuntimeMode::Shared => tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(threads)
+                .thread_name("liteapi-io")
+                .enable_io()
+                .enable_time()
+                .build()
+                .map(Io::Shared),
+            RuntimeMode::Sharded => {
+                let mut shards = Vec::with_capacity(threads);
+                for i in 0..threads {
+                    // On failure the shards started so far stop when their
+                    // `stop` senders drop with the vector.
+                    shards.push(Shard::start(i)?);
+                }
+                Ok(Io::Sharded(shards))
+            }
+        }
+    }
+
+    /// Where the listener lives.
+    fn first(&self) -> Handle {
+        match self {
+            Io::Shared(rt) => rt.handle().clone(),
+            Io::Sharded(shards) => shards[0].handle.clone(),
+        }
+    }
+
+    /// The runtimes accepted connections are dealt to (none: spawn where accepted).
+    fn dealer(&self) -> Option<Vec<Handle>> {
+        match self {
+            Io::Shared(_) => None,
+            Io::Sharded(shards) if shards.len() > 1 => Some(shards.iter().map(|s| s.handle.clone()).collect()),
+            Io::Sharded(_) => None,
+        }
+    }
+
+    fn shutdown(self) {
+        match self {
+            Io::Shared(rt) => rt.shutdown_timeout(Duration::from_millis(250)),
+            Io::Sharded(mut shards) => {
+                for shard in &mut shards {
+                    if let Some(stop) = shard.stop.take() {
+                        let _ = stop.send(());
+                    }
+                }
+                for shard in &mut shards {
+                    if let Some(thread) = shard.thread.take() {
+                        let _ = thread.join();
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Shard {
+    fn start(index: usize) -> io::Result<Shard> {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<io::Result<Handle>>();
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let thread = std::thread::Builder::new().name(format!("liteapi-io-{index}")).spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build() {
+                Ok(rt) => rt,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err));
+                    return;
+                }
+            };
+            let _ = ready_tx.send(Ok(rt.handle().clone()));
+            // Drives this runtime's tasks and I/O until told to stop (or the
+            // sender is dropped).
+            rt.block_on(async {
+                let _ = stop_rx.await;
+            });
+            rt.shutdown_timeout(Duration::from_millis(250));
+        })?;
+        let handle = ready_rx
+            .recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::Other, "I/O thread exited before starting"))??;
+        Ok(Shard { handle, stop: Some(stop_tx), thread: Some(thread) })
+    }
 }
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
@@ -386,24 +529,21 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
         return ERR_RUNNING;
     }
 
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(settings.worker_threads)
-        .thread_name("liteapi-io")
-        .enable_io()
-        .enable_time()
-        .build()
-    {
-        Ok(rt) => rt,
+    let io = match Io::start(settings.mode, settings.worker_threads) {
+        Ok(io) => io,
         Err(err) => {
             eprintln!("liteapi_start: failed to build the I/O runtime: {err}");
             return ERR_RUNTIME;
         }
     };
 
-    let listener = match runtime.block_on(bind(&settings)) {
+    // Bound inside the first runtime: the listener registers with its driver.
+    let first = io.first();
+    let listener = match first.block_on(bind(&settings)) {
         Ok(l) => l,
         Err(err) => {
             eprintln!("liteapi_start: failed to bind {}: {err}", settings.addr);
+            io.shutdown();
             return ERR_BIND;
         }
     };
@@ -412,6 +552,7 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let limiter = (settings.max_concurrent > 0).then(|| Arc::new(Semaphore::new(settings.max_concurrent)));
     let workers = settings.worker_threads;
+    let mode = settings.mode;
     let shared = Arc::new(Shared {
         on_request,
         on_abort,
@@ -425,10 +566,10 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
         pending: AtomicUsize::new(0),
     });
 
-    runtime.spawn(accept_loop(listener, shared.clone()));
-    println!("LiteAPI.rs(v4) running on: {local} ({workers} I/O threads)");
+    first.spawn(accept_loop(listener, shared.clone(), io.dealer()));
+    println!("LiteAPI.rs(v4) running on: {local} ({workers} I/O threads, {})", mode.name());
 
-    *slot = Some(Server { runtime, shutdown_tx, shared });
+    *slot = Some(Server { io, shutdown_tx, shared });
     OK
 }
 
@@ -630,12 +771,12 @@ pub extern "C" fn liteapi_stop(drain_timeout_ms: u32) -> i32 {
 
         let pending = server.shared.pending.load(Ordering::Acquire);
         if pending == 0 {
-            server.runtime.shutdown_timeout(Duration::from_millis(250));
+            server.io.shutdown();
         } else {
             // The managed side still reads views that point into connection
             // buffers; dropping the runtime would free them under it.
             eprintln!("liteapi_stop: {pending} request(s) still in the managed handler; leaving the I/O runtime alive");
-            std::mem::forget(server.runtime);
+            std::mem::forget(server.io);
         }
     };
 
@@ -682,8 +823,9 @@ async fn bind(s: &Settings) -> io::Result<TcpListener> {
     socket.listen(s.backlog)
 }
 
-async fn accept_loop(listener: TcpListener, sh: Arc<Shared>) {
+async fn accept_loop(listener: TcpListener, sh: Arc<Shared>, dealer: Option<Vec<Handle>>) {
     let mut shutdown = sh.shutdown.clone();
+    let mut next = 0usize;
     loop {
         tokio::select! {
             biased;
@@ -691,11 +833,37 @@ async fn accept_loop(listener: TcpListener, sh: Arc<Shared>) {
             accepted = listener.accept() => match accepted {
                 Ok((stream, peer)) => {
                     sh.connections.fetch_add(1, Ordering::AcqRel);
-                    let conn_shared = sh.clone();
-                    tokio::spawn(async move {
-                        let _guard = ConnGuard(conn_shared.clone());
-                        serve(stream, peer, conn_shared).await;
+                    let guard = ConnGuard(sh.clone());
+                    let target = dealer.as_ref().map(|handles| {
+                        next = next.wrapping_add(1);
+                        &handles[next % handles.len()]
                     });
+                    match target {
+                        // Sharded: move the socket to the chosen runtime's
+                        // driver (deregistered here, registered there).
+                        Some(handle) => match stream.into_std() {
+                            Ok(std_stream) => {
+                                let conn_shared = sh.clone();
+                                handle.spawn(async move {
+                                    let _guard = guard;
+                                    if let Ok(stream) = TcpStream::from_std(std_stream) {
+                                        serve(stream, peer, conn_shared).await;
+                                    }
+                                });
+                            }
+                            Err(err) => {
+                                drop(guard);
+                                eprintln!("liteapi: could not hand a connection over: {err}");
+                            }
+                        },
+                        None => {
+                            let conn_shared = sh.clone();
+                            tokio::spawn(async move {
+                                let _guard = guard;
+                                serve(stream, peer, conn_shared).await;
+                            });
+                        }
+                    }
                 }
                 Err(err) => {
                     // Out of descriptors and the like: back off instead of spinning.
