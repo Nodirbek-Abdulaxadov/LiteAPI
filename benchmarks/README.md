@@ -10,6 +10,10 @@ ways of writing an API, on the same six endpoints:
 | `fastendpoints` | `AspNetFastEndpoints/` | [FastEndpoints](https://fast-endpoints.com) on ASP.NET Core |
 | `liteapi` | `LiteApiApp/` (`managed`) | LiteAPI on its `HttpListener` host (`app.Run()`) |
 | `liteapi-rust` | `LiteApiApp/` (`rust`) | LiteAPI on the Rust listener (`app.RunWithRust()`) |
+| `aspnet-minimal-rust` | `AspNetMinimal/` (`rust`) | the Minimal API app on the Rust listener (`LiteAPI.AspNetCore`, `UseLiteRust()`) |
+| `aspnet-controllers-rust` | `AspNetControllers/` (`rust`) | the controllers app on the Rust listener |
+| `aspnet-minimal-inline` | `AspNetMinimal/` | Minimal API, Kestrel running handlers inline (`UnsafePreferInlineScheduling`, as TechEmpower) |
+| `aspnet-minimal-rust-inline` | `AspNetMinimal/` (`rust`) | Minimal API on the Rust listener, handlers inline (`RunHandlersInline`) |
 
 | Endpoint | Request | Exercises |
 |---|---|---|
@@ -83,3 +87,18 @@ FastEndpoints 9.0.0; 256 connections, 3 rounds × 10 s, median round. RPS = 2xx 
 | 3 | FastEndpoints | 0.27 / 1.06 | 0.27 / 1.07 | 0.39 / 1.46 | 0.28 / 1.25 | 0.28 / 1.13 | 0.31 / 1.17 |
 | 4 | ASP.NET Core Web API (controllers) | 0.28 / 1.11 | 0.28 / 1.14 | 0.42 / 1.45 | 0.32 / 1.31 | 0.33 / 1.27 | 0.36 / 1.41 |
 | 5 | LiteAPI (HttpListener host) | 0.49 / 2.55 | 0.49 / 2.85 | 0.51 / 3.40 | 0.50 / 3.76 | 0.51 / 4.37 | 0.72 / 6.07 |
+
+**ASP.NET Core on the Rust listener** — [`results/2026-12-11-linux-aspnetcore.md`](results/2026-12-11-linux-aspnetcore.md):
+the same Minimal API and controllers apps, Kestrel vs `UseLiteRust()` (`LiteAPI.AspNetCore`), average of the
+six endpoints, 3 rounds × 10 s.
+
+| App | Server | RPS | p50 (ms) | p99 (ms) |
+|---|---|---:|---:|---:|
+| Minimal API | Rust listener | **832,648** | **0.26** | **1.05** |
+| Minimal API | Kestrel | 724,488 | 0.32 | 1.17 |
+| Controllers | Rust listener | **721,063** | **0.30** | **1.15** |
+| Controllers | Kestrel | 595,548 | 0.38 | 1.44 |
+
+With handlers run on the I/O threads on both servers (Kestrel `UnsafePreferInlineScheduling`, Rust
+`RunHandlersInline`), Minimal API made 1,126,653 vs 1,024,800 RPS with p99 0.73 vs 2.63 ms
+([`results/2026-12-11-linux-iserver.md`](results/2026-12-11-linux-iserver.md), first prototype).

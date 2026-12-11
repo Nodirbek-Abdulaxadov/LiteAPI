@@ -1,10 +1,14 @@
 // ASP.NET Core Web API with controllers ([ApiController]), default settings
-// (console logging removed, as in every app here).
+// (console logging removed, as in every app here). `AspNetControllers rust`
+// serves the same app with LiteAPI's Rust listener in place of Kestrel.
 
+using LiteAPI.AspNetCore;
 using Microsoft.AspNetCore.Mvc;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
+if (args.Contains("rust"))   // Kestrel → LiteAPI's Rust listener (LITEAPI_RUST_INLINE=1: handlers on the I/O threads)
+    builder.WebHost.UseLiteRust(o => o.RunHandlersInline = Environment.GetEnvironmentVariable("LITEAPI_RUST_INLINE") == "1");
 builder.Services.AddControllers();
 
 var app = builder.Build();

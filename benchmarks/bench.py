@@ -39,13 +39,27 @@ REPO = os.path.dirname(HERE)
 # name -> (project folder, dll, extra args, label)
 FRAMEWORKS = {
     "aspnet-controllers": ("AspNetControllers", "AspNetControllers.dll", [], "ASP.NET Core Web API (controllers)"),
+    "aspnet-controllers-rust": ("AspNetControllers", "AspNetControllers.dll", ["rust"],
+                                "ASP.NET Core Web API (controllers) on the Rust listener"),
     "aspnet-minimal": ("AspNetMinimal", "AspNetMinimal.dll", [], "ASP.NET Core Minimal API"),
+    "aspnet-minimal-rust": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"], "ASP.NET Core Minimal API on the Rust listener"),
+    "aspnet-minimal-inline": ("AspNetMinimal", "AspNetMinimal.dll", [], "ASP.NET Core Minimal API, Kestrel inline"),
+    "aspnet-minimal-rust-inline": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
+                                   "ASP.NET Core Minimal API on the Rust listener, inline"),
     "fastendpoints": ("AspNetFastEndpoints", "AspNetFastEndpoints.dll", [], "FastEndpoints"),
     "liteapi": ("LiteApiApp", "LiteApiApp.dll", ["managed"], "LiteAPI (HttpListener host)"),
     "liteapi-rust": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener)"),
 }
 
 USER_BODY = '{"name":"Jane Roe","email":"jane@example.com","age":28}'
+
+# Extra environment per framework: the "inline" variants run handlers on the
+# I/O thread (Kestrel: UnsafePreferInlineScheduling + inline socket completions,
+# as TechEmpower runs it; Rust listener: no hop to the thread pool).
+FRAMEWORK_ENV = {
+    "aspnet-minimal-inline": {"KESTREL_INLINE": "1", "DOTNET_SYSTEM_NET_SOCKETS_INLINE_COMPLETIONS": "1"},
+    "aspnet-minimal-rust-inline": {"LITEAPI_RUST_INLINE": "1"},
+}
 
 # name -> (method, path, body, expected response, description)
 ENDPOINTS = {
@@ -113,10 +127,10 @@ class Server:
         cwd = publish_dir(project)
         if not os.path.isfile(os.path.join(cwd, dll)):
             raise RuntimeError(f"{dll} not published (run without --no-build)")
-        if name == "liteapi-rust" and not any(f.startswith("libliteapi_rust") or f == "liteapi_rust.dll"
+        if "rust" in extra and not any(f.startswith("libliteapi_rust") or f == "liteapi_rust.dll"
                                               for f in os.listdir(cwd)):
             raise RuntimeError("Rust listener not built: (cd LiteAPI/liteapi_rust && cargo build --release)")
-        env = dict(os.environ, PORT=str(port))
+        env = dict(os.environ, PORT=str(port), **FRAMEWORK_ENV.get(name, {}))
         self.log_path = os.path.join(log_dir, f"{name}.log")
         self.log_file = open(self.log_path, "w")
         self.proc = subprocess.Popen(["dotnet", dll, *extra], cwd=cwd, env=env, stdout=self.log_file,
