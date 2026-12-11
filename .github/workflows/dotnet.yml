@@ -16,7 +16,17 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The Rust listener tests (LiteAPI.Tests, LiteAPI.AspNetCore.Tests) skip without it.
+      - name: Build Rust native
+        shell: pwsh
+        run: ./scripts/build-rust-native.ps1 -Rid win-x64
 
       - name: Restore
         run: dotnet restore "./LiteAPI.sln"
@@ -28,4 +38,6 @@ jobs:
         run: dotnet test "./LiteAPI.sln" --configuration Release --no-build
 
       - name: Pack
-        run: dotnet pack "./LiteAPI/LiteAPI.csproj" --configuration Release --no-build
+        run: |
+          dotnet pack "./LiteAPI/LiteAPI.csproj" --configuration Release --no-build
+          dotnet pack "./LiteAPI.AspNetCore/LiteAPI.AspNetCore.csproj" --configuration Release --no-build

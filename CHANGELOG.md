@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added — `LiteAPI.AspNetCore` package
+
+- **Any ASP.NET Core app on the Rust listener:** `builder.WebHost.UseLiteRust()` replaces Kestrel with an `IServer` on `liteapi_rust`; endpoints, controllers, middleware and DI are unchanged. Measured on the repo benchmark (same app, same machine, 6 endpoints): Minimal API ~15% and controllers ~21% more requests per second than on Kestrel, p99 10–20% lower (`benchmarks/results/2026-12-11-linux-aspnetcore.md`).
+- The request object is the whole feature collection (request, response, body, connection, lifetime, identifier, body-size features) and is pooled with the host's `HttpContext`, as Kestrel's is.
+- Responses are buffered and sent once with `Content-Length`; a response streams (chunked, or with the app's own `Content-Length`) when the app calls `DisableBuffering()`, sends `text/event-stream` or writes past `ResponseBufferSize`. `BufferResponses = false` sends every flush, as Kestrel does.
+- `HttpContext.Connection` (remote/local address and port, connection id), `RequestAborted` (cancelled when the client disconnects or a streamed write fails) and `HttpContext.Abort()` (drops the connection).
+- Options: `WorkerThreads`, `MaxConcurrentRequests`, `MaxRequestBodySize` (30 MB, as Kestrel), `MaxRequestHeadersTotalSize`, `RequestTimeout`, `KeepAliveTimeout`, `RunHandlersInline`, `BufferResponses`, `ResponseBufferSize`.
+- Plain HTTP/1.1 only (no TLS, HTTP/2/3, WebSockets).
+
+### Changed — native ABI v4
+
+- Streamed responses: `liteapi_begin` / `liteapi_write` / `liteapi_end`, with flow control (`WRITE_WAIT` past 256 KiB unsent, then `on_drain`) and chunk framing in Rust.
+- `on_request` returns a context; with one, the connection watches the client while the request is out and reports a disconnect through `on_abort(ctx, request_id)`. `liteapi_complete` / `liteapi_end` take `COMPLETE_FLAG_ABORT` to drop the connection.
+- `RequestView` carries the remote port, local address and port, a connection id and a request id.
+- LiteAPI.Core moves to ABI v4 with no change in behaviour (it takes no callbacks).
+
 ## [2.4.0] — 2026-12-09
 
 Throughput and tail latency of the Rust listener, measured against ASP.NET Core Minimal API with `http-framework-benchmark` (see *Performance* below).

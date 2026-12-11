@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 
 /// <summary>
-/// The ABI v3 contract with <c>liteapi_rust</c>. Layouts mirror the
+/// The ABI v4 contract with <c>liteapi_rust</c>. Layouts mirror the
 /// <c>#[repr(C)]</c> structs in <c>liteapi_rust/src/lib.rs</c>; change both
 /// sides together and bump <see cref="AbiVersion"/>.
 /// </summary>
@@ -9,7 +9,7 @@ internal static unsafe partial class RustNative
 {
     private const string Lib = "liteapi_rust";
 
-    internal const uint AbiVersion = 3;
+    internal const uint AbiVersion = 4;
 
     /// <summary><c>RequestView.Flags</c></summary>
     internal const uint RequestKeepAlive = 1;
@@ -45,6 +45,11 @@ internal static unsafe partial class RustNative
         public Slice Body;
         public Slice RemoteIp;
         public uint Flags;
+        public uint RemotePort;
+        public Slice LocalIp;
+        public uint LocalPort;
+        public ulong ConnectionId;
+        public ulong RequestId;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -60,13 +65,17 @@ internal static unsafe partial class RustNative
         public uint ReadTimeoutMs;
         public uint IdleTimeoutMs;
         public uint Backlog;
+        /// <summary>Client-disconnect notification; unused by LiteAPI's host (null).</summary>
+        public delegate* unmanaged[Cdecl]<nuint, ulong, void> OnAbort;
+        /// <summary>Streamed-write flow control; unused by LiteAPI's host (null).</summary>
+        public delegate* unmanaged[Cdecl]<nuint, void> OnDrain;
     }
 
     [LibraryImport(Lib)]
     internal static partial uint liteapi_abi_version();
 
     [LibraryImport(Lib)]
-    internal static partial int liteapi_start(ListenerConfig* config, delegate* unmanaged[Cdecl]<nint, RequestView*, void> onRequest);
+    internal static partial int liteapi_start(ListenerConfig* config, delegate* unmanaged[Cdecl]<nint, RequestView*, nuint> onRequest);
 
     [LibraryImport(Lib)]
     internal static partial int liteapi_complete(nint handle, byte* head, nuint headLength, byte* body, nuint bodyLength, uint flags);

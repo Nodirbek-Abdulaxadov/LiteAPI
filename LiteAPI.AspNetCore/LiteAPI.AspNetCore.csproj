@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageId>LiteAPI.AspNetCore</PackageId>
+    <Title>LiteAPI.AspNetCore – Rust HTTP/1.1 server for ASP.NET Core</Title>
+    <Description>Runs an ASP.NET Core app (Minimal API, controllers, middleware, DI — unchanged) on LiteAPI's Rust (tokio) HTTP/1.1 listener instead of Kestrel: builder.WebHost.UseLiteRust().</Description>
+    <PackageTags>aspnetcore;server;kestrel;rust;tokio;http;performance</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <RootNamespace>LiteAPI.AspNetCore</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\LICENSE.txt" Pack="true" PackagePath="\" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!--
+    The same liteapi_rust native library as LiteAPI.Core, from
+    ../LiteAPI/runtimes/<rid>/native/ (built by cargo through LiteAPI.csproj
+    locally, placed there by the release workflow in CI):
+    - Pack=true: runtimes/<rid>/native/ in the package.
+    - The host RID's file is also copied flat into the output, so project
+      references (tests, benchmarks) find it next to their assembly.
+  -->
+  <ItemGroup>
+    <None Include="..\LiteAPI\runtimes\win-x64\native\liteapi_rust.dll" Condition="Exists('..\LiteAPI\runtimes\win-x64\native\liteapi_rust.dll')" Pack="true" PackagePath="runtimes/win-x64/native/" Visible="false" />
+    <None Include="..\LiteAPI\runtimes\win-arm64\native\liteapi_rust.dll" Condition="Exists('..\LiteAPI\runtimes\win-arm64\native\liteapi_rust.dll')" Pack="true" PackagePath="runtimes/win-arm64/native/" Visible="false" />
+    <None Include="..\LiteAPI\runtimes\linux-x64\native\libliteapi_rust.so" Condition="Exists('..\LiteAPI\runtimes\linux-x64\native\libliteapi_rust.so')" Pack="true" PackagePath="runtimes/linux-x64/native/" Visible="false" />
+    <None Include="..\LiteAPI\runtimes\linux-arm64\native\libliteapi_rust.so" Condition="Exists('..\LiteAPI\runtimes\linux-arm64\native\libliteapi_rust.so')" Pack="true" PackagePath="runtimes/linux-arm64/native/" Visible="false" />
+    <None Include="..\LiteAPI\runtimes\osx-x64\native\libliteapi_rust.dylib" Condition="Exists('..\LiteAPI\runtimes\osx-x64\native\libliteapi_rust.dylib')" Pack="true" PackagePath="runtimes/osx-x64/native/" Visible="false" />
+    <None Include="..\LiteAPI\runtimes\osx-arm64\native\libliteapi_rust.dylib" Condition="Exists('..\LiteAPI\runtimes\osx-arm64\native\libliteapi_rust.dylib')" Pack="true" PackagePath="runtimes/osx-arm64/native/" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(NETCoreSdkPortableRuntimeIdentifier)' != ''">
+    <None Update="..\LiteAPI\runtimes\$(NETCoreSdkPortableRuntimeIdentifier)\native\*liteapi_rust.*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiteAPI.AspNetCore.Tests" />
+  </ItemGroup>
+
+</Project>

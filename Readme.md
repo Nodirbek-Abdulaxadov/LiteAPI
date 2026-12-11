@@ -37,6 +37,19 @@ six endpoints:
 
 Per-endpoint results and how to run it: [`benchmarks/`](benchmarks/).
 
+## Existing ASP.NET Core apps
+
+The same Rust listener also runs an unchanged ASP.NET Core app (Minimal API, controllers,
+middleware, DI) in place of Kestrel — ~15% (Minimal API) to ~21% (controllers) more RPS in the
+benchmark above:
+
+```csharp
+// dotnet add package LiteAPI.AspNetCore
+builder.WebHost.UseLiteRust();
+```
+
+Plain HTTP/1.1 only (no TLS, HTTP/2, WebSockets). See [`LiteAPI.AspNetCore`](LiteAPI.AspNetCore/README.md).
+
 ## Features
 
 - Routing with `{param}` and `{*path}`; binding from route, query, JSON body and forms

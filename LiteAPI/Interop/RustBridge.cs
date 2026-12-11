@@ -1,7 +1,7 @@
 using LiteAPI.Http;
 
 /// <summary>
-/// The managed half of the Rust listener (ABI v3). Rust reads and parses the
+/// The managed half of the Rust listener (ABI v4). Rust reads and parses the
 /// request and calls <see cref="OnRequest"/> with a view into its own buffers;
 /// the request is queued to the thread pool (or run inline, see
 /// <see cref="LiteServerOptions.RunHandlersInline"/>), goes through the same
@@ -31,7 +31,7 @@ internal static unsafe class RustBridge
             catch (EntryPointNotFoundException)
             {
                 throw new InvalidOperationException(
-                    "The liteapi_rust native library predates LiteAPI's native ABI v3. Rebuild it " +
+                    "The liteapi_rust native library predates LiteAPI's native ABI v4. Rebuild it " +
                     "(scripts/build-rust-native.sh or .ps1) or restore the LiteAPI.Core package so the matching library is used.");
             }
             if (abi != RustNative.AbiVersion)
@@ -96,7 +96,7 @@ internal static unsafe class RustBridge
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnRequest(nint handle, RustNative.RequestView* view)
+    private static nuint OnRequest(nint handle, RustNative.RequestView* view)
     {
         // Nothing may escape into native code from here.
         RustHttpContext context;
@@ -107,13 +107,16 @@ internal static unsafe class RustBridge
         catch (Exception ex)
         {
             RustHttpContext.CompleteWithError(handle, ex);
-            return;
+            return 0;
         }
 
         if (s_inline)
             context.Execute();
         else
             ThreadPool.UnsafeQueueUserWorkItem(context, preferLocal: false);
+
+        // No context: this host does not take abort / drain callbacks.
+        return 0;
     }
 }
 

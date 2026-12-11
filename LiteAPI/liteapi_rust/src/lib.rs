@@ -1,4 +1,4 @@
-//! LiteAPI native HTTP/1.1 listener — ABI v3.
+//! LiteAPI native HTTP/1.1 listener — ABI v4.
 //!
 //! Rust owns the sockets: a tokio multi-thread runtime (I/O workers: half the
 //! logical cores by default) accepts connections, parses HTTP/1.1 with `httparse` and
@@ -7,21 +7,37 @@
 //! **asynchronously** with [`liteapi_complete`]: no thread waits for a handler,
 //! and an `await`ing handler costs nothing on the Rust side.
 //!
-//! ## ABI (version 3)
+//! ## ABI (version 4)
 //! - `liteapi_abi_version() -> u32`
 //! - `liteapi_start(cfg, on_request) -> i32` — binds and starts serving, then returns.
 //! - `liteapi_complete(handle, head, head_len, body, body_len, flags) -> i32`
+//! - `liteapi_begin(handle, head, head_len, flags) -> i32`, `liteapi_write(handle, data, len) -> i32`,
+//!   `liteapi_end(handle, flags) -> i32` — a streamed response
 //! - `liteapi_stop(drain_timeout_ms) -> i32`
 //!
-//! Every `on_request(handle, view)` must be answered by exactly one
-//! `liteapi_complete(handle, ...)`. Until then the view, its headers and its
-//! body stay valid (the connection does not touch its buffers while a request
-//! is out); after it, none of them may be read.
+//! Every `on_request(handle, view)` is answered either by exactly one
+//! `liteapi_complete(handle, ...)`, or by `liteapi_begin`, any number of
+//! `liteapi_write` and one `liteapi_end`. The view, its headers and its body
+//! stay valid until `liteapi_complete` / `liteapi_begin` (the connection does
+//! not touch its buffers while a request is out); after it, none of them may
+//! be read. Calls for one handle must not overlap.
 //!
 //! The managed side writes the status line and headers (`head`, ending in an
 //! empty line) and the body; Rust copies both once into the connection's
 //! output buffer, adds `Connection: close` / `keep-alive` when the connection
 //! state calls for it, and batches pipelined responses into one write.
+//!
+//! A streamed response is written to the socket as it comes (`BEGIN_FLAG_CHUNKED`:
+//! Rust frames each write as one chunk and `liteapi_end` sends the last
+//! chunk). `liteapi_write` returns `WRITE_WAIT` once more than
+//! `STREAM_HIGH_WATER` bytes wait for the socket; the managed side then waits
+//! for `on_drain(ctx)` (exactly one per `WRITE_WAIT`) before writing again.
+//! `ERR_CLOSED` means the client is gone; the response must still be ended.
+//!
+//! `on_request` returns a context value (0: none). With a non-zero context
+//! and `on_abort` set, the connection watches the client while the request
+//! is out and calls `on_abort(ctx, request_id)` when it disconnects (or a
+//! streamed write fails). Callbacks run on I/O threads and must not block.
 //!
 //! ## Limits
 //! `max_concurrent` caps requests that are *inside the managed handler* — not
@@ -42,18 +58,18 @@
 use std::ffi::c_void;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime::Runtime;
-use tokio::sync::{oneshot, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
 /// Bumped whenever a struct layout or a signature below changes. The managed
 /// host refuses to start against a native library with a different number.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 const DEFAULT_ADDR: &str = "127.0.0.1:6080";
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -67,12 +83,23 @@ const FLUSH_THRESHOLD: usize = 64 * 1024;
 /// Buffers that grew past this (a big body / response) are shrunk back afterwards.
 const RETAIN_LIMIT: usize = 1024 * 1024;
 const MAX_CHUNK_LINE: usize = 4 * 1024;
+/// A streamed response past this much unsent output makes `liteapi_write` return `WRITE_WAIT`.
+const STREAM_HIGH_WATER: usize = 256 * 1024;
+/// ... and `on_drain` comes once it is back under this.
+const STREAM_LOW_WATER: usize = 64 * 1024;
 
 /// `RequestView::flags`
 pub const REQ_FLAG_KEEP_ALIVE: u32 = 1;
 pub const REQ_FLAG_HTTP10: u32 = 2;
-/// `liteapi_complete` flags
+/// `liteapi_complete` / `liteapi_begin` / `liteapi_end` flags: close the connection afterwards.
 pub const COMPLETE_FLAG_CLOSE: u32 = 1;
+/// `liteapi_complete` / `liteapi_end`: drop the connection without sending (the rest of) this response.
+pub const COMPLETE_FLAG_ABORT: u32 = 2;
+/// `liteapi_begin`: frame each write as an HTTP/1.1 chunk (the head says `Transfer-Encoding: chunked`).
+pub const BEGIN_FLAG_CHUNKED: u32 = 4;
+
+/// `liteapi_write`: accepted, but wait for `on_drain` before writing again.
+pub const WRITE_WAIT: i32 = 1;
 
 pub const OK: i32 = 0;
 pub const ERR_ARGS: i32 = -1;
@@ -81,6 +108,10 @@ pub const ERR_RUNNING: i32 = -3;
 pub const ERR_RUNTIME: i32 = -4;
 pub const ERR_BIND: i32 = -5;
 pub const ERR_NOT_RUNNING: i32 = -6;
+/// The client is gone (a streamed write failed or the connection closed).
+pub const ERR_CLOSED: i32 = -7;
+/// Out of order: `liteapi_write`/`liteapi_end` before `liteapi_begin`, or `liteapi_begin` twice.
+pub const ERR_STATE: i32 = -8;
 
 // ── FFI types ───────────────────────────────────────────────────────────────
 
@@ -118,6 +149,13 @@ pub struct RequestView {
     pub body: Slice,
     pub remote_ip: Slice,
     pub flags: u32,
+    pub remote_port: u32,
+    pub local_ip: Slice,
+    pub local_port: u32,
+    /// Unique per connection in this process.
+    pub connection_id: u64,
+    /// Unique per request in this process; passed back in `on_abort`.
+    pub request_id: u64,
 }
 
 /// Listener settings. `size` must be at least `size_of::<ListenerConfig>()`;
@@ -134,9 +172,16 @@ pub struct ListenerConfig {
     pub read_timeout_ms: u32,
     pub idle_timeout_ms: u32,
     pub backlog: u32,
+    /// Optional: the client of a request with a non-zero context went away.
+    pub on_abort: Option<OnAbort>,
+    /// Optional: a streamed response that got `WRITE_WAIT` may write again.
+    pub on_drain: Option<OnDrain>,
 }
 
-pub type OnRequest = unsafe extern "C" fn(handle: *mut c_void, view: *const RequestView);
+/// Returns a context value for `on_abort` / `on_drain` (0: none).
+pub type OnRequest = unsafe extern "C" fn(handle: *mut c_void, view: *const RequestView) -> usize;
+pub type OnAbort = unsafe extern "C" fn(ctx: usize, request_id: u64);
+pub type OnDrain = unsafe extern "C" fn(ctx: usize);
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
@@ -231,6 +276,9 @@ impl Settings {
 
 struct Shared {
     on_request: OnRequest,
+    on_abort: Option<OnAbort>,
+    on_drain: Option<OnDrain>,
+    next_connection_id: AtomicU64,
     s: Settings,
     limiter: Option<Arc<Semaphore>>,
     shutdown: watch::Receiver<bool>,
@@ -261,18 +309,39 @@ impl Drop for ConnGuard {
 
 /// What travels to the managed side as the request handle, and back.
 struct Pending {
-    tx: oneshot::Sender<Done>,
+    tx: mpsc::UnboundedSender<Frame>,
     /// The connection's output buffer, lent for the response to be appended.
     out: Vec<u8>,
     keep_alive: bool,
     http10: bool,
     shared: Arc<Shared>,
+    ctl: Arc<StreamCtl>,
+    /// Set by `liteapi_begin`.
+    stream: Option<Streaming>,
     _permit: Option<OwnedSemaphorePermit>,
 }
 
-struct Done {
-    out: Vec<u8>,
+struct Streaming {
+    chunked: bool,
     close: bool,
+}
+
+/// From the managed side to the connection, in order.
+enum Frame {
+    /// Streamed bytes, written to the socket as they arrive.
+    Data(Vec<u8>),
+    /// The response is complete: append `out` and go on (or close).
+    Done { out: Vec<u8>, close: bool },
+}
+
+/// Per connection, shared with the managed side while a response streams.
+struct StreamCtl {
+    /// Streamed bytes not written to the socket yet.
+    queued: AtomicUsize,
+    /// `liteapi_write` returned `WRITE_WAIT`; the connection owes an `on_drain`.
+    waiting: AtomicBool,
+    /// A write to the client failed: further writes are refused.
+    closed: AtomicBool,
 }
 
 /// Per-connection memory the view points into. Boxed so its address never
@@ -309,6 +378,7 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
         Ok(s) => s,
         Err(code) => return code,
     };
+    let (on_abort, on_drain) = if cfg.is_null() { (None, None) } else { ((*cfg).on_abort, (*cfg).on_drain) };
 
     let mut slot = SERVER.lock().unwrap_or_else(|p| p.into_inner());
     if slot.is_some() {
@@ -344,6 +414,9 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
     let workers = settings.worker_threads;
     let shared = Arc::new(Shared {
         on_request,
+        on_abort,
+        on_drain,
+        next_connection_id: AtomicU64::new(0),
         s: settings,
         limiter,
         shutdown: shutdown_rx,
@@ -353,7 +426,7 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
     });
 
     runtime.spawn(accept_loop(listener, shared.clone()));
-    println!("LiteAPI.rs(v3) running on: {local} ({workers} I/O threads)");
+    println!("LiteAPI.rs(v4) running on: {local} ({workers} I/O threads)");
 
     *slot = Some(Server { runtime, shutdown_tx, shared });
     OK
@@ -361,7 +434,8 @@ pub unsafe extern "C" fn liteapi_start(cfg: *const ListenerConfig, on_request: O
 
 /// Answers a request handed out by `on_request`. `head` is the status line
 /// and headers ending in an empty line; `body` follows it. Both are copied
-/// before this returns.
+/// before this returns. On a streamed response (after `liteapi_begin`) this
+/// is `liteapi_end`.
 ///
 /// # Safety
 /// `handle` comes from `on_request` and is completed exactly once;
@@ -379,18 +453,141 @@ pub unsafe extern "C" fn liteapi_complete(
     if handle.is_null() {
         return ERR_ARGS;
     }
+    if (*(handle as *const Pending)).stream.is_some() {
+        return liteapi_end(handle, flags);
+    }
     let p = *Box::from_raw(handle as *mut Pending);
-    let head = bytes(head, head_len);
-    let body = bytes(body, body_len);
-
-    let close = !p.keep_alive || (flags & COMPLETE_FLAG_CLOSE) != 0 || p.shared.stopping.load(Ordering::Acquire);
+    let abort = (flags & COMPLETE_FLAG_ABORT) != 0;
+    let close = abort || !p.keep_alive || (flags & COMPLETE_FLAG_CLOSE) != 0 || p.shared.stopping.load(Ordering::Acquire);
 
     let mut out = p.out;
-    out.reserve(head.len() + body.len() + 32);
+    if !abort {
+        let head = bytes(head, head_len);
+        let body = bytes(body, body_len);
+        out.reserve(head.len() + body.len() + 32);
+        push_head(&mut out, head, close, p.http10);
+        out.extend_from_slice(body);
+    }
 
-    let connection_header: Option<&[u8]> = if close && !p.http10 {
+    // Count down before waking the connection: once this is visible the
+    // managed side has stopped reading the view.
+    p.shared.pending.fetch_sub(1, Ordering::AcqRel);
+    let _ = p.tx.send(Frame::Done { out, close });
+    OK
+}
+
+/// Starts a streamed response: `head` goes out now (behind any pipelined
+/// responses before it). With `BEGIN_FLAG_CHUNKED` each `liteapi_write` is sent
+/// as one chunk; otherwise as it is (the head carries `Content-Length`, or
+/// `COMPLETE_FLAG_CLOSE` ends the body by closing). The view is released.
+///
+/// # Safety
+/// As `liteapi_complete`; the handle stays valid until `liteapi_end`.
+#[no_mangle]
+pub unsafe extern "C" fn liteapi_begin(handle: *mut c_void, head: *const u8, head_len: usize, flags: u32) -> i32 {
+    if handle.is_null() {
+        return ERR_ARGS;
+    }
+    let p = &mut *(handle as *mut Pending);
+    if p.stream.is_some() {
+        return ERR_STATE;
+    }
+    let close = !p.keep_alive || (flags & COMPLETE_FLAG_CLOSE) != 0 || p.shared.stopping.load(Ordering::Acquire);
+    p.stream = Some(Streaming { chunked: (flags & BEGIN_FLAG_CHUNKED) != 0, close });
+    let mut out = std::mem::take(&mut p.out);
+    push_head(&mut out, bytes(head, head_len), close, p.http10);
+    queue(p, out)
+}
+
+/// Sends part of a streamed response. Returns `OK`, `WRITE_WAIT` (wait for
+/// `on_drain` before the next write) or `ERR_CLOSED` (the client is gone).
+///
+/// # Safety
+/// `handle` is between `liteapi_begin` and `liteapi_end`; `data` points to
+/// `len` readable bytes (or is null with length 0). Copied before returning.
+#[no_mangle]
+pub unsafe extern "C" fn liteapi_write(handle: *mut c_void, data: *const u8, len: usize) -> i32 {
+    if handle.is_null() {
+        return ERR_ARGS;
+    }
+    let p = &*(handle as *const Pending);
+    let Some(st) = &p.stream else {
+        return ERR_STATE;
+    };
+    let data = bytes(data, len);
+    if data.is_empty() {
+        return OK;
+    }
+    let frame = if st.chunked {
+        let mut v = Vec::with_capacity(data.len() + 20);
+        v.extend_from_slice(format!("{:X}\r\n", data.len()).as_bytes());
+        v.extend_from_slice(data);
+        v.extend_from_slice(b"\r\n");
+        v
+    } else {
+        data.to_vec()
+    };
+    queue(p, frame)
+}
+
+/// Ends a streamed response (chunked: sends the last chunk) and releases the
+/// handle. `COMPLETE_FLAG_ABORT` drops the connection instead.
+///
+/// # Safety
+/// `handle` is after `liteapi_begin`; it is invalid once this returns.
+#[no_mangle]
+pub unsafe extern "C" fn liteapi_end(handle: *mut c_void, flags: u32) -> i32 {
+    if handle.is_null() {
+        return ERR_ARGS;
+    }
+    if (*(handle as *const Pending)).stream.is_none() {
+        return ERR_STATE;
+    }
+    let p = *Box::from_raw(handle as *mut Pending);
+    let st = p.stream.unwrap_or(Streaming { chunked: false, close: true });
+    let abort = (flags & COMPLETE_FLAG_ABORT) != 0;
+    let close = abort
+        || st.close
+        || (flags & COMPLETE_FLAG_CLOSE) != 0
+        || p.ctl.closed.load(Ordering::Acquire)
+        || p.shared.stopping.load(Ordering::Acquire);
+    let tail = if st.chunked && !abort { b"0\r\n\r\n".to_vec() } else { Vec::new() };
+    p.shared.pending.fetch_sub(1, Ordering::AcqRel);
+    let _ = p.tx.send(Frame::Done { out: tail, close });
+    OK
+}
+
+/// Hands streamed bytes to the connection; see `liteapi_write` for the result.
+fn queue(p: &Pending, data: Vec<u8>) -> i32 {
+    let ctl = &p.ctl;
+    if ctl.closed.load(Ordering::Acquire) {
+        return ERR_CLOSED;
+    }
+    let n = data.len();
+    let queued = ctl.queued.fetch_add(n, Ordering::SeqCst) + n;
+    if p.tx.send(Frame::Data(data)).is_err() {
+        ctl.closed.store(true, Ordering::Release);
+        return ERR_CLOSED;
+    }
+    if queued <= STREAM_HIGH_WATER {
+        return OK;
+    }
+    ctl.waiting.store(true, Ordering::SeqCst);
+    // The connection may have drained (or failed) between the add and the
+    // flag. Taking the flag back means no on_drain will come; if the
+    // connection took it first, its on_drain is on the way.
+    let drained = ctl.queued.load(Ordering::SeqCst) <= STREAM_LOW_WATER;
+    let closed = ctl.closed.load(Ordering::SeqCst);
+    if (drained || closed) && ctl.waiting.swap(false, Ordering::SeqCst) {
+        return if closed { ERR_CLOSED } else { OK };
+    }
+    WRITE_WAIT
+}
+
+fn push_head(out: &mut Vec<u8>, head: &[u8], close: bool, http10: bool) {
+    let connection_header: Option<&[u8]> = if close && !http10 {
         Some(b"Connection: close\r\n")
-    } else if !close && p.http10 {
+    } else if !close && http10 {
         Some(b"Connection: keep-alive\r\n")
     } else {
         None
@@ -404,13 +601,6 @@ pub unsafe extern "C" fn liteapi_complete(
         }
         _ => out.extend_from_slice(head),
     }
-    out.extend_from_slice(body);
-
-    // Count down before waking the connection: once this is visible the
-    // managed side has stopped reading the view.
-    p.shared.pending.fetch_sub(1, Ordering::AcqRel);
-    let _ = p.tx.send(Done { out, close });
-    OK
 }
 
 /// Stops accepting, lets open requests finish for up to `drain_timeout_ms`,
@@ -687,10 +877,35 @@ async fn reject(stream: &mut TcpStream, out: &mut Vec<u8>, status: &str, message
     let _ = stream.shutdown().await;
 }
 
+/// Resolves when the client side of `stream` has something to say: `true`
+/// when it closed (EOF or error), `false` when data arrived (left unread).
+async fn peer_closed(stream: &TcpStream) -> bool {
+    let mut probe = [0u8; 1];
+    matches!(stream.peek(&mut probe).await, Ok(0) | Err(_))
+}
+
+enum Wake {
+    Frame(Option<Frame>),
+    Peer(bool),
+}
+
 async fn serve(mut stream: TcpStream, peer: SocketAddr, sh: Arc<Shared>) {
     let _ = stream.set_nodelay(true);
     let ip = peer.ip().to_string();
+    let (local_ip, local_port) = match stream.local_addr() {
+        Ok(a) => (a.ip().to_string(), a.port() as u32),
+        Err(_) => (String::new(), 0),
+    };
+    let connection_id = sh.next_connection_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut request_seq: u64 = 0;
     let s = &sh.s;
+    // One channel per connection; each request's handle carries a sender.
+    let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+    let ctl = Arc::new(StreamCtl {
+        queued: AtomicUsize::new(0),
+        waiting: AtomicBool::new(false),
+        closed: AtomicBool::new(false),
+    });
 
     let mut inbuf: Vec<u8> = Vec::with_capacity(READ_CHUNK);
     let mut start = 0usize; // first unconsumed byte of `inbuf`
@@ -706,6 +921,11 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, sh: Arc<Shared>) {
             body: Slice::EMPTY,
             remote_ip: Slice::EMPTY,
             flags: 0,
+            remote_port: peer.port() as u32,
+            local_ip: Slice::EMPTY,
+            local_port,
+            connection_id,
+            request_id: 0,
         },
         headers: Vec::with_capacity(32),
     });
@@ -874,7 +1094,11 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, sh: Arc<Shared>) {
             None => None,
         };
 
-        let rx = {
+        request_seq += 1;
+        // Unique per process without a shared counter: the connection id in
+        // the high bits, this connection's request count in the low 24.
+        let request_id = (connection_id << 24) | (request_seq & 0xFF_FFFF);
+        let ctx = {
             let base = unsafe { inbuf.as_ptr().add(start) };
             let at = |(offset, len): (usize, usize)| Slice { ptr: unsafe { base.add(offset) }, len };
 
@@ -895,30 +1119,93 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, sh: Arc<Shared>) {
                 remote_ip: Slice::of(ip.as_bytes()),
                 flags: (if head.keep_alive { REQ_FLAG_KEEP_ALIVE } else { 0 })
                     | (if head.http10 { REQ_FLAG_HTTP10 } else { 0 }),
+                remote_port: peer.port() as u32,
+                local_ip: Slice::of(local_ip.as_bytes()),
+                local_port,
+                connection_id,
+                request_id,
             };
 
-            let (tx, rx) = oneshot::channel::<Done>();
+            ctl.queued.store(0, Ordering::SeqCst);
             let pending = Box::new(Pending {
-                tx,
+                tx: tx.clone(),
                 out: std::mem::take(&mut out),
                 keep_alive: head.keep_alive,
                 http10: head.http10,
                 shared: sh.clone(),
+                ctl: ctl.clone(),
+                stream: None,
                 _permit: permit,
             });
             sh.pending.fetch_add(1, Ordering::AcqRel);
             let handle = Box::into_raw(pending) as *mut c_void;
-            unsafe { (sh.on_request)(handle, &sc.view as *const RequestView) };
-            rx
+            unsafe { (sh.on_request)(handle, &sc.view as *const RequestView) }
         };
 
-        let done = match rx.await {
-            Ok(done) => done,
-            Err(_) => return,
-        };
-        out = done.out;
+        // ── 4. Wait for the response; stream it when it is streamed ────────
+        let abort_cb = if ctx != 0 { sh.on_abort } else { None };
+        let mut watch_peer = abort_cb.is_some();
+        let mut abort_sent = false;
+        let done_close;
+        loop {
+            let wake = tokio::select! {
+                biased;
+                frame = rx.recv() => Wake::Frame(frame),
+                closed = peer_closed(&stream), if watch_peer => Wake::Peer(closed),
+            };
+            match wake {
+                Wake::Frame(Some(Frame::Done { out: tail, close })) => {
+                    if out.capacity() == 0 {
+                        out = tail;
+                    } else {
+                        out.extend_from_slice(&tail);
+                    }
+                    done_close = close;
+                    break;
+                }
+                Wake::Frame(Some(Frame::Data(mut data))) => {
+                    let n = data.len();
+                    if !ctl.closed.load(Ordering::Acquire) {
+                        let ok = matches!(tokio::time::timeout(s.read_timeout, stream.write_all(&data)).await, Ok(Ok(())));
+                        if !ok {
+                            ctl.closed.store(true, Ordering::SeqCst);
+                            watch_peer = false;
+                            if let (Some(cb), false) = (abort_cb, abort_sent) {
+                                abort_sent = true;
+                                unsafe { cb(ctx, request_id) };
+                            }
+                        }
+                    }
+                    let left = ctl.queued.fetch_sub(n, Ordering::SeqCst) - n;
+                    if (left <= STREAM_LOW_WATER || ctl.closed.load(Ordering::SeqCst))
+                        && ctl.waiting.swap(false, Ordering::SeqCst)
+                    {
+                        if let Some(cb) = sh.on_drain {
+                            unsafe { cb(ctx) };
+                        }
+                    }
+                    data.clear();
+                    if out.capacity() == 0 {
+                        out = data;
+                    }
+                }
+                // This task holds a sender, so the channel never closes.
+                Wake::Frame(None) => return,
+                Wake::Peer(closed) => {
+                    // Data (a pipelined request) cannot be told from a later
+                    // close without reading it: stop watching either way.
+                    watch_peer = false;
+                    if closed && !abort_sent {
+                        abort_sent = true;
+                        if let Some(cb) = abort_cb {
+                            unsafe { cb(ctx, request_id) };
+                        }
+                    }
+                }
+            }
+        }
 
-        // ── 4. Next request ─────────────────────────────────────────────
+        // ── 5. Next request ─────────────────────────────────────────────
         start = end;
         if start == inbuf.len() {
             inbuf.clear();
@@ -931,7 +1218,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, sh: Arc<Shared>) {
             chunked_body = Vec::new();
         }
 
-        if done.close {
+        if done_close || ctl.closed.load(Ordering::Acquire) {
             let _ = write_out(&mut stream, &mut out, s.read_timeout).await;
             let _ = stream.shutdown().await;
             return;
@@ -978,6 +1265,20 @@ mod tests {
         let o = offsets[1];
         assert_eq!(&raw[o[0] as usize..(o[0] + o[1]) as usize], "X-A");
         assert_eq!(&raw[o[2] as usize..(o[2] + o[3]) as usize], "b");
+    }
+
+    #[test]
+    fn connection_header_injection() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        let mut out = Vec::new();
+        push_head(&mut out, head, true, false);
+        assert_eq!(out, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        out.clear();
+        push_head(&mut out, head, false, true);
+        assert_eq!(out, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+        out.clear();
+        push_head(&mut out, head, false, false);
+        assert_eq!(out, head);
     }
 
     #[test]

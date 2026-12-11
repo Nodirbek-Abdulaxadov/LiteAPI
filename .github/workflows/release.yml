@@ -109,9 +109,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # LiteAPI.Core targets net8/net9 (tests run on both), LiteAPI.AspNetCore
+      # net8/net9/net10 (tests on net9/net10): the .NET 10 SDK plus 8 and 9 runtimes.
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
 
       - name: Download native artifacts
         uses: actions/download-artifact@v4
@@ -171,13 +176,15 @@ jobs:
         run: dotnet test "./LiteAPI.sln" --configuration Release --no-build
 
       - name: Pack
-        run: dotnet pack "./LiteAPI/LiteAPI.csproj" --configuration Release --no-build
+        run: |
+          dotnet pack "./LiteAPI/LiteAPI.csproj" --configuration Release --no-build --output ./nupkg
+          dotnet pack "./LiteAPI.AspNetCore/LiteAPI.AspNetCore.csproj" --configuration Release --no-build --output ./nupkg
 
       - name: Upload nupkg
         uses: actions/upload-artifact@v4
         with:
           name: nupkg
-          path: LiteAPI/bin/Release/*.nupkg
+          path: nupkg/*.nupkg
           if-no-files-found: error
 
   push-nuget:
