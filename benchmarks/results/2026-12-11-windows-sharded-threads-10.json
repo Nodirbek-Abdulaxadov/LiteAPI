@@ -1,0 +1,102 @@
+{
+ "environment": {
+  "date": "2026-12-11",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265KF (20 logical cores)",
+  "os": "Windows-11-10.0.28000-SP0",
+  "dotnet": "ASP.NET Core 10.0.12",
+  "fastendpoints": "9.0.0",
+  "liteapi": "2.4.0 (repo source, 5df5589)",
+  "rust_env": "LITEAPI_RUST_RUNTIME=sharded LITEAPI_RUST_WORKER_THREADS=10",
+  "bombardier": ""
+ },
+ "settings": {
+  "frameworks": "aspnet-minimal-rust",
+  "endpoints": null,
+  "connections": 256,
+  "duration": 10,
+  "warmup": 3,
+  "rounds": 1,
+  "port": 5080,
+  "no_build": true,
+  "out": "benchmarks\\results\\2026-12-11-windows-sharded-threads-10"
+ },
+ "rounds": {
+  "aspnet-minimal-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 804193.1187718058,
+     "req2xx": 8043698,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.316,
+     "p99_ms": 2.002
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 805887.2793129693,
+     "req2xx": 8061825,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.32,
+     "p99_ms": 2.026
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 591739.7341197461,
+     "req2xx": 5918184,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.612
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 793981.2228372598,
+     "req2xx": 7940217,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.003,
+     "p99_ms": 2.502
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 781977.2838581152,
+     "req2xx": 7821576,
+     "non2xx": 0,
+     "errors": 23,
+     "error_kinds": {
+      "dial tcp 127.0.0.1:5080: connectex: No connection could be made because the target machine actively refused it.": 23
+     },
+     "p50_ms": 0.0,
+     "p90_ms": 1.088,
+     "p99_ms": 2.004
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 750581.4216925035,
+     "req2xx": 7505631,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.171,
+     "p99_ms": 2.007
+    }
+   ]
+  }
+ },
+ "failed": {}
+}

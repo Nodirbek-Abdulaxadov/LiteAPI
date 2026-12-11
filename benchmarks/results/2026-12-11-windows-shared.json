@@ -1,0 +1,614 @@
+{
+ "environment": {
+  "date": "2026-12-11",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265KF (20 logical cores)",
+  "os": "Windows-11-10.0.28000-SP0",
+  "dotnet": "ASP.NET Core 10.0.12",
+  "fastendpoints": "9.0.0",
+  "liteapi": "2.4.0 (repo source, 5df5589)",
+  "rust_env": "LITEAPI_RUST_RUNTIME=shared",
+  "bombardier": ""
+ },
+ "settings": {
+  "frameworks": "aspnet-minimal,aspnet-minimal-rust,liteapi-rust",
+  "endpoints": null,
+  "connections": 256,
+  "duration": 10,
+  "warmup": 3,
+  "rounds": 3,
+  "port": 5080,
+  "no_build": true,
+  "out": "benchmarks\\results\\2026-12-11-windows-shared"
+ },
+ "rounds": {
+  "aspnet-minimal": {
+   "plaintext": [
+    {
+     "ok_per_sec": 828666.8552167588,
+     "req2xx": 8286811,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.004
+    },
+    {
+     "ok_per_sec": 856362.6298424309,
+     "req2xx": 8564142,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.003
+    },
+    {
+     "ok_per_sec": 854865.0012216518,
+     "req2xx": 8548987,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.003
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 829746.2343709973,
+     "req2xx": 8298390,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.004
+    },
+    {
+     "ok_per_sec": 842423.8713776993,
+     "req2xx": 8425246,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.018
+    },
+    {
+     "ok_per_sec": 844978.5998865748,
+     "req2xx": 8450294,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.023
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 627170.3667894499,
+     "req2xx": 6271908,
+     "non2xx": 0,
+     "errors": 176,
+     "error_kinds": {
+      "dial tcp 127.0.0.1:5080: connectex: No connection could be made because the target machine actively refused it.": 176
+     },
+     "p50_ms": 0.0,
+     "p90_ms": 1.56,
+     "p99_ms": 2.005
+    },
+    {
+     "ok_per_sec": 680626.2246770498,
+     "req2xx": 6806494,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.503,
+     "p99_ms": 2.107
+    },
+    {
+     "ok_per_sec": 683814.9351025957,
+     "req2xx": 6838465,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.503,
+     "p99_ms": 2.159
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 782363.9346330545,
+     "req2xx": 7823440,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 0.97,
+     "p99_ms": 2.466
+    },
+    {
+     "ok_per_sec": 780792.27605202,
+     "req2xx": 7808687,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 0.962,
+     "p99_ms": 2.407
+    },
+    {
+     "ok_per_sec": 761497.5584937538,
+     "req2xx": 7615268,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.002,
+     "p99_ms": 2.379
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 823512.7083486613,
+     "req2xx": 8235763,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.506,
+     "p99_ms": 2.504
+    },
+    {
+     "ok_per_sec": 821413.2682830619,
+     "req2xx": 8214553,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.505,
+     "p99_ms": 2.504
+    },
+    {
+     "ok_per_sec": 819071.3304872884,
+     "req2xx": 8192157,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.503,
+     "p99_ms": 2.456
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 810474.7076986044,
+     "req2xx": 8106171,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.504,
+     "p99_ms": 2.073
+    },
+    {
+     "ok_per_sec": 804192.7340774855,
+     "req2xx": 8043266,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.739,
+     "p99_ms": 2.503
+    },
+    {
+     "ok_per_sec": 807975.4876388911,
+     "req2xx": 8079504,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.0,
+     "p90_ms": 1.51,
+     "p99_ms": 2.396
+    }
+   ]
+  },
+  "aspnet-minimal-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 241774.64282338048,
+     "req2xx": 2417881,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.077,
+     "p90_ms": 1.679,
+     "p99_ms": 2.3
+    },
+    {
+     "ok_per_sec": 260792.59395320964,
+     "req2xx": 2608163,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.047,
+     "p90_ms": 1.606,
+     "p99_ms": 2.17
+    },
+    {
+     "ok_per_sec": 254094.01330801746,
+     "req2xx": 2541101,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.055,
+     "p90_ms": 1.628,
+     "p99_ms": 2.209
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 261445.323488815,
+     "req2xx": 2614698,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.044,
+     "p90_ms": 1.598,
+     "p99_ms": 2.157
+    },
+    {
+     "ok_per_sec": 256641.9055544749,
+     "req2xx": 2566670,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.052,
+     "p90_ms": 1.62,
+     "p99_ms": 2.203
+    },
+    {
+     "ok_per_sec": 257657.94716800575,
+     "req2xx": 2576768,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.049,
+     "p90_ms": 1.614,
+     "p99_ms": 2.19
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 273890.5153088933,
+     "req2xx": 2739096,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.029,
+     "p90_ms": 1.542,
+     "p99_ms": 2.016
+    },
+    {
+     "ok_per_sec": 243839.0424031174,
+     "req2xx": 2438708,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.058,
+     "p90_ms": 1.626,
+     "p99_ms": 2.213
+    },
+    {
+     "ok_per_sec": 273506.34664807055,
+     "req2xx": 2735088,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.03,
+     "p90_ms": 1.544,
+     "p99_ms": 1.982
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 255383.839878221,
+     "req2xx": 2553944,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.041,
+     "p90_ms": 1.595,
+     "p99_ms": 2.176
+    },
+    {
+     "ok_per_sec": 259983.36316528404,
+     "req2xx": 2600172,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.045,
+     "p90_ms": 1.603,
+     "p99_ms": 2.172
+    },
+    {
+     "ok_per_sec": 253763.08215819593,
+     "req2xx": 2537685,
+     "non2xx": 0,
+     "errors": 22,
+     "error_kinds": {
+      "dial tcp 127.0.0.1:5080: connectex: No connection could be made because the target machine actively refused it.": 22
+     },
+     "p50_ms": 1.055,
+     "p90_ms": 1.631,
+     "p99_ms": 2.219
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 243792.10434277306,
+     "req2xx": 2438017,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.073,
+     "p90_ms": 1.673,
+     "p99_ms": 2.287
+    },
+    {
+     "ok_per_sec": 253531.31658927863,
+     "req2xx": 2535531,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.059,
+     "p90_ms": 1.631,
+     "p99_ms": 2.228
+    },
+    {
+     "ok_per_sec": 257198.8652460086,
+     "req2xx": 2572102,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.049,
+     "p90_ms": 1.616,
+     "p99_ms": 2.191
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 247644.95307345586,
+     "req2xx": 2476529,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.065,
+     "p90_ms": 1.658,
+     "p99_ms": 2.271
+    },
+    {
+     "ok_per_sec": 266297.4995676276,
+     "req2xx": 2663145,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.039,
+     "p90_ms": 1.582,
+     "p99_ms": 2.142
+    },
+    {
+     "ok_per_sec": 255500.39630587015,
+     "req2xx": 2555224,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.05,
+     "p90_ms": 1.617,
+     "p99_ms": 2.202
+    }
+   ]
+  },
+  "liteapi-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 240354.77554711426,
+     "req2xx": 2403708,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.072,
+     "p90_ms": 1.654,
+     "p99_ms": 2.244
+    },
+    {
+     "ok_per_sec": 256108.77327522298,
+     "req2xx": 2561231,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.052,
+     "p90_ms": 1.598,
+     "p99_ms": 2.139
+    },
+    {
+     "ok_per_sec": 236998.4461191912,
+     "req2xx": 2370151,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.082,
+     "p90_ms": 1.671,
+     "p99_ms": 2.266
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 265892.17251070373,
+     "req2xx": 2659102,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.041,
+     "p90_ms": 1.565,
+     "p99_ms": 2.071
+    },
+    {
+     "ok_per_sec": 258627.02314418883,
+     "req2xx": 2586324,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.048,
+     "p90_ms": 1.587,
+     "p99_ms": 2.122
+    },
+    {
+     "ok_per_sec": 258734.0778273333,
+     "req2xx": 2587591,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.052,
+     "p90_ms": 1.592,
+     "p99_ms": 2.128
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 238898.6971841597,
+     "req2xx": 2389321,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.073,
+     "p90_ms": 1.627,
+     "p99_ms": 2.216
+    },
+    {
+     "ok_per_sec": 261419.04560169214,
+     "req2xx": 2614532,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.048,
+     "p90_ms": 1.552,
+     "p99_ms": 1.785
+    },
+    {
+     "ok_per_sec": 249363.16661895867,
+     "req2xx": 2493824,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.063,
+     "p90_ms": 1.603,
+     "p99_ms": 2.121
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 252900.63596972584,
+     "req2xx": 2529254,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.056,
+     "p90_ms": 1.608,
+     "p99_ms": 2.155
+    },
+    {
+     "ok_per_sec": 259029.29123620657,
+     "req2xx": 2590578,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.051,
+     "p90_ms": 1.592,
+     "p99_ms": 2.128
+    },
+    {
+     "ok_per_sec": 251017.8463097891,
+     "req2xx": 2510502,
+     "non2xx": 0,
+     "errors": 52,
+     "error_kinds": {
+      "dial tcp 127.0.0.1:5080: connectex: No connection could be made because the target machine actively refused it.": 52
+     },
+     "p50_ms": 1.061,
+     "p90_ms": 1.617,
+     "p99_ms": 2.176
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 258232.7646863541,
+     "req2xx": 2582632,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.051,
+     "p90_ms": 1.595,
+     "p99_ms": 2.126
+    },
+    {
+     "ok_per_sec": 255975.07427957276,
+     "req2xx": 2560067,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.054,
+     "p90_ms": 1.601,
+     "p99_ms": 2.143
+    },
+    {
+     "ok_per_sec": 260432.08665230963,
+     "req2xx": 2604552,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.05,
+     "p90_ms": 1.586,
+     "p99_ms": 2.116
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 250738.5718440647,
+     "req2xx": 2507685,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.059,
+     "p90_ms": 1.614,
+     "p99_ms": 2.161
+    },
+    {
+     "ok_per_sec": 252620.04415894972,
+     "req2xx": 2526558,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.057,
+     "p90_ms": 1.611,
+     "p99_ms": 2.161
+    },
+    {
+     "ok_per_sec": 251004.72607337605,
+     "req2xx": 2510157,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 1.056,
+     "p90_ms": 1.613,
+     "p99_ms": 2.169
+    }
+   ]
+  }
+ },
+ "failed": {}
+}
