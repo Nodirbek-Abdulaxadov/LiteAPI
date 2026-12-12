@@ -29,5 +29,5 @@ Options: `builder.WebHost.UseLiteRust(o => { o.WorkerThreads = 8; o.MaxRequestBo
   `HttpContext.Abort()` work as with Kestrel.
 - Plain HTTP/1.1 only: no TLS, HTTP/2/3 or WebSockets — put a TLS-terminating proxy in front.
 - One listener per process; LiteAPI.Core's `RunWithRust` uses the same native library.
-- Faster than Kestrel on Linux; on Windows it measured about 3× slower than Kestrel (2026-12-11) —
-  keep Kestrel there for now.
+- Measured against Kestrel with the same app: Linux ~15% (Minimal API) to ~21% (controllers) more
+  RPS; Windows about on par (−4% to −6%; +18% with `RunHandlersInline` against Kestrel's inline mode).

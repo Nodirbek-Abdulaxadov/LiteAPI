@@ -103,12 +103,22 @@ With handlers run on the I/O threads on both servers (Kestrel `UnsafePreferInlin
 `RunHandlersInline`), Minimal API made 1,126,653 vs 1,024,800 RPS with p99 0.73 vs 2.63 ms
 ([`results/2026-12-11-linux-iserver.md`](results/2026-12-11-linux-iserver.md), first prototype).
 
-**Windows** — [`results/2026-12-11-windows.md`](results/2026-12-11-windows.md): the same machine
-under Windows 11, Rust listener with the shared runtime. Every app on the Rust listener topped out
-at ~250k RPS (average of the six endpoints: Minimal API 258,986, controllers 269,917, LiteAPI
-253,384) against Kestrel's 760,038 (Minimal API) and 714,248 (controllers): about 3× slower. More I/O threads or
-connections did not move it ([`…-windows-threads-*.md`](results/)). Latency figures from Windows
-are not usable: bombardier's clock there moves in ~1 ms steps (Kestrel shows p50 = 0.00 ms).
+**Windows** — the same machine under Windows 11, average RPS of the six endpoints
+([`sharded`](results/2026-12-11-windows-sharded.md) and [`shared`](results/2026-12-11-windows-shared.md)
+in one session; the first run, shared only: [`2026-12-11-windows.md`](results/2026-12-11-windows.md)):
+
+| App | Kestrel | Rust, sharded (Windows default) | Rust, shared |
+|---|---:|---:|---:|
+| Minimal API | **797,747** | 752,025 (−6%) | 258,279 |
+| Controllers | **735,192** | 703,977 (−4%) | 269,917 ¹ |
+| LiteAPI | — | 784,380 | 251,765 |
+| Minimal API, handlers inline | 742,508 | **875,811** (+18%) | 265,134 ¹ |
+
+¹ From the first run. With the shared runtime every app stopped at ~250k RPS whatever the threads or
+connections: one I/O driver does all the work. Sharded I/O threads (1 round): 5 → 585k, 10 (cores/2,
+the default) → 755k, 20 → 438k. Inline has a higher tail on `/items` (p99 7.8 ms): a shard has no
+work stealing, so a slow handler holds up its other connections. Latency figures from Windows are
+not usable: bombardier's clock there moves in ~1 ms steps (Kestrel shows p50 = 0.00 ms).
 
 **Runtime layout (Linux)** — `LITEAPI_RUST_RUNTIME`, 10 I/O threads, average of the six endpoints
 ([`shared`](results/2026-12-11-linux-runtime-shared.md), [`sharded`](results/2026-12-11-linux-runtime-sharded.md)):

@@ -5,7 +5,7 @@
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<PackageId>LiteAPI.Core</PackageId>
 		<Title>LiteAPI – Minimal C# Micro Web Framework</Title>
-		<Description>A minimal, dependency-free C# micro web framework for building lightweight REST APIs, internal tools, and microservices. 2.3 brings HTTP/1.1 keep-alive in the Rust listener for major throughput and tail-latency wins (~60-100k rps, p99 ≤ 5ms on typical loopback workloads).</Description>
+		<Description>A minimal, dependency-free C# micro web framework for REST APIs and small services: routing, binding (source-generated), middleware, auth, validation, OpenAPI. Runs on HttpListener or on an embedded Rust (tokio) HTTP/1.1 listener that serves more requests per second than ASP.NET Core Minimal API on Linux and about as many on Windows.</Description>
 		<PackageTags>csharp;dotnet;restapi;api;minimal;framework;rust</PackageTags>
 		<PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
 		<PackageReadmeFile>Readme.md</PackageReadmeFile>

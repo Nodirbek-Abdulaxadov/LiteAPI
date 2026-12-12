@@ -40,8 +40,8 @@ Per-endpoint results and how to run it: [`benchmarks/`](benchmarks/).
 ## Existing ASP.NET Core apps
 
 The same Rust listener also runs an unchanged ASP.NET Core app (Minimal API, controllers,
-middleware, DI) in place of Kestrel — ~15% (Minimal API) to ~21% (controllers) more RPS in the
-benchmark above:
+middleware, DI) in place of Kestrel — on Linux ~15% (Minimal API) to ~21% (controllers) more RPS
+than on Kestrel:
 
 ```csharp
 // dotnet add package LiteAPI.AspNetCore
@@ -50,10 +50,9 @@ builder.WebHost.UseLiteRust();
 
 Plain HTTP/1.1 only (no TLS, HTTP/2, WebSockets). See [`LiteAPI.AspNetCore`](LiteAPI.AspNetCore/README.md).
 
-**Windows:** the numbers above are Linux. On the same machine under Windows 11 the Rust listener
-reached ~260k RPS against Kestrel's ~760k — about 3× slower
-([`benchmarks/results/2026-12-11-windows.md`](benchmarks/results/2026-12-11-windows.md)). Use Kestrel
-on Windows for now.
+**Windows** (same machine, Windows 11): about on par with Kestrel — Minimal API 752k vs 798k RPS
+(−6%), controllers 704k vs 735k (−4%); with handlers run inline on both servers 876k vs 743k (+18%)
+([`benchmarks/results/2026-12-11-windows-sharded.md`](benchmarks/results/2026-12-11-windows-sharded.md)).
 
 ## Features
 

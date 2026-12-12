@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.5.0] — 2026-12-12
 
 ### Added — `LiteAPI.AspNetCore` package
 
@@ -10,12 +10,12 @@
 - `HttpContext.Connection` (remote/local address and port, connection id), `RequestAborted` (cancelled when the client disconnects or a streamed write fails) and `HttpContext.Abort()` (drops the connection).
 - Options: `WorkerThreads`, `MaxConcurrentRequests`, `MaxRequestBodySize` (30 MB, as Kestrel), `MaxRequestHeadersTotalSize`, `RequestTimeout`, `KeepAliveTimeout`, `RunHandlersInline`, `BufferResponses`, `ResponseBufferSize`.
 - Plain HTTP/1.1 only (no TLS, HTTP/2/3, WebSockets).
-- **Windows:** on the same machine under Windows 11 the listener (shared runtime) topped out at ~250k RPS for every app, ~3× below Kestrel (`benchmarks/results/2026-12-11-windows.md`). Prefer Kestrel on Windows until a re-run says otherwise.
+- **Windows** (same machine, Windows 11, sharded runtime): about on par with Kestrel — Minimal API 752,025 vs 797,747 RPS (−6%), controllers 703,977 vs 735,192 (−4%); with handlers inline on both servers 875,811 vs 742,508 (+18%) (`benchmarks/results/2026-12-11-windows-sharded.md`).
 
 ### Changed — runtime layout of the Rust listener
 
 - `LITEAPI_RUST_RUNTIME=shared|sharded`. `shared` is the one multi-thread tokio runtime as before; `sharded` runs one single-thread runtime (with its own I/O driver) per I/O thread, the listener on the first, connections dealt round-robin.
-- Default: `sharded` on Windows, `shared` elsewhere. On Windows one shared driver capped every app at ~250k RPS (mio emulates readiness through AFD polls behind one completion port). On Linux `sharded` made ~35% more requests per second at saturation (Minimal API on the listener 1,032,035 vs 751,115 RPS; Kestrel 691,470) with a lower p50 (0.13 vs 0.29 ms) but a higher p99 (1.87 vs 1.22 ms), so it stays opt-in there (`benchmarks/results/2026-12-11-linux-runtime-*.md`).
+- Default: `sharded` on Windows, `shared` elsewhere. On Windows one shared driver capped every app at ~250k RPS (mio emulates readiness through AFD polls behind one completion port), ~3× below Kestrel; sharded lifted it to 750–785k (Minimal API 752,025 vs 258,279; LiteAPI 784,380 vs 251,765), with cores/2 I/O threads the best of 5 / 10 / 20 (`benchmarks/results/2026-12-11-windows-*.md`). On Linux `sharded` made ~35% more requests per second at saturation (Minimal API on the listener 1,032,035 vs 751,115 RPS; Kestrel 691,470) with a lower p50 (0.13 vs 0.29 ms) but a higher p99 (1.87 vs 1.22 ms), so it stays opt-in there (`benchmarks/results/2026-12-11-linux-runtime-*.md`).
 
 ### Changed — native ABI v4
 
