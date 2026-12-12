@@ -50,7 +50,18 @@ FRAMEWORKS = {
     "fastendpoints": ("AspNetFastEndpoints", "AspNetFastEndpoints.dll", [], "FastEndpoints"),
     "liteapi": ("LiteApiApp", "LiteApiApp.dll", ["managed"], "LiteAPI (HttpListener host)"),
     "liteapi-rust": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener)"),
+    "aspnet-minimal-rust-nodirect": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
+                                     "ASP.NET Core Minimal API on the Rust listener, no direct writes"),
+    "aspnet-minimal-rust-spin20": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
+                                   "ASP.NET Core Minimal API on the Rust listener, spin limit 20"),
+    "aspnet-controllers-rust-nodirect": ("AspNetControllers", "AspNetControllers.dll", ["rust"],
+                                         "ASP.NET Core Web API (controllers) on the Rust listener, no direct writes"),
+    "liteapi-rust-nodirect": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener), no direct writes"),
 }
+# Variants run only when named in --frameworks.
+EXPERIMENTS = {"aspnet-minimal-spin20", "aspnet-minimal-inline", "aspnet-minimal-rust-inline",
+               "aspnet-minimal-rust-nodirect", "aspnet-minimal-rust-spin20",
+               "aspnet-controllers-rust-nodirect", "liteapi-rust-nodirect"}
 
 USER_BODY = '{"name":"Jane Roe","email":"jane@example.com","age":28}'
 
@@ -58,16 +69,23 @@ USER_BODY = '{"name":"Jane Roe","email":"jane@example.com","age":28}'
 # I/O thread (Kestrel: UnsafePreferInlineScheduling + inline socket completions,
 # as TechEmpower runs it; Rust listener: no hop to the thread pool).
 # The LiteAPI.Native package writes a thread-pool spin limit of 20 into the
-# runtimeconfig of apps that use it; the ASP.NET apps here reference the
-# projects, not the package, so their Rust variants get it from the
-# environment. "aspnet-minimal-spin20" is Kestrel with the same setting.
-SPIN = {"DOTNET_ThreadPool_UnfairSemaphoreSpinLimit": "20"}
+# runtimeconfig of apps that use it (not on Windows, where it costs); the
+# ASP.NET apps here reference the projects, not the package, so their Rust
+# variants get it from the environment, as the package would set it.
+# "aspnet-minimal-spin20" is Kestrel with spin limit 20 on every OS.
+SPIN20 = {"DOTNET_ThreadPool_UnfairSemaphoreSpinLimit": "20"}
+SPIN = {} if sys.platform == "win32" else SPIN20
 FRAMEWORK_ENV = {
     "aspnet-minimal-rust": SPIN,
     "aspnet-controllers-rust": SPIN,
-    "aspnet-minimal-spin20": SPIN,
+    "aspnet-minimal-spin20": SPIN20,
     "aspnet-minimal-inline": {"KESTREL_INLINE": "1", "DOTNET_SYSTEM_NET_SOCKETS_INLINE_COMPLETIONS": "1"},
     "aspnet-minimal-rust-inline": {"LITEAPI_RUST_INLINE": "1", **SPIN},
+    # The listener's direct writes off (responses written by its I/O threads, as before 2.6).
+    "aspnet-minimal-rust-nodirect": {"LITEAPI_RUST_DIRECT_WRITE": "0", **SPIN},
+    "aspnet-controllers-rust-nodirect": {"LITEAPI_RUST_DIRECT_WRITE": "0", **SPIN},
+    "liteapi-rust-nodirect": {"LITEAPI_RUST_DIRECT_WRITE": "0"},
+    "aspnet-minimal-rust-spin20": SPIN20,
 }
 
 # name -> (method, path, body, expected response, description)
@@ -101,6 +119,52 @@ def find_bombardier():
     sys.exit("bombardier not found: go install github.com/codesenberg/bombardier@latest (or set BOMBARDIER)")
 
 
+def parse_cpus(spec):
+    """'0-7,10' -> [0, 1, ..., 7, 10]; '' -> None."""
+    if not spec:
+        return None
+    cpus = []
+    for part in spec.split(","):
+        lo, _, hi = part.partition("-")
+        cpus += range(int(lo), int(hi or lo) + 1)
+    return cpus
+
+
+def popen_pinned(cmd, cpus, **kw):
+    """Popen with the process bound to `cpus` from its first instruction (Linux, Windows)."""
+    if not cpus:
+        return subprocess.Popen(cmd, **kw)
+    if os.name == "nt":
+        import ctypes
+        kw["creationflags"] = kw.get("creationflags", 0) | 0x4  # CREATE_SUSPENDED
+        proc = subprocess.Popen(cmd, **kw)
+        handle = ctypes.c_void_p(int(proc._handle))
+        if not ctypes.windll.kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(sum(1 << c for c in cpus))):
+            proc.kill()
+            raise OSError(f"SetProcessAffinityMask failed for CPUs {cpus}")
+        ctypes.windll.ntdll.NtResumeProcess(handle)
+        return proc
+    if not hasattr(os, "sched_setaffinity"):
+        sys.exit("--server-cpus / --client-cpus need Linux or Windows")
+    return subprocess.Popen(cmd, preexec_fn=lambda: os.sched_setaffinity(0, cpus), **kw)
+
+
+def cpu_seconds(proc):
+    """User + kernel CPU time the process used so far (None where unknown)."""
+    try:
+        if os.path.exists(f"/proc/{proc.pid}/stat"):
+            fields = open(f"/proc/{proc.pid}/stat").read().rsplit(")", 1)[1].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+        if os.name == "nt":
+            import ctypes
+            times = [ctypes.c_ulonglong() for _ in range(4)]
+            if ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(proc._handle)), *map(ctypes.byref, times)):
+                return (times[2].value + times[3].value) / 1e7
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def publish_dir(project):
     return os.path.join(HERE, project, "bin", "publish")
 
@@ -130,7 +194,7 @@ def request(port, method, path, body=None, timeout=2):
 
 
 class Server:
-    def __init__(self, name, port, log_dir):
+    def __init__(self, name, port, log_dir, cpus=None):
         project, dll, extra, _ = FRAMEWORKS[name]
         self.name, self.port = name, port
         cwd = publish_dir(project)
@@ -142,8 +206,8 @@ class Server:
         env = dict(os.environ, PORT=str(port), **FRAMEWORK_ENV.get(name, {}))
         self.log_path = os.path.join(log_dir, f"{name}.log")
         self.log_file = open(self.log_path, "w")
-        self.proc = subprocess.Popen(["dotnet", dll, *extra], cwd=cwd, env=env, stdout=self.log_file,
-                                     stderr=subprocess.STDOUT, start_new_session=True)
+        self.proc = popen_pinned(["dotnet", dll, *extra], cpus, cwd=cwd, env=env, stdout=self.log_file,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
 
     def wait_ready(self, timeout=30):
         deadline = time.time() + timeout
@@ -191,13 +255,16 @@ def verify(name, port, endpoints):
             raise RuntimeError(f"{name} {method} {path}: status {status}, body {text[:200]!r}")
 
 
-def bombard(bomb, port, ep, connections, duration, quiet=False):
+def bombard(bomb, port, ep, connections, duration, quiet=False, cpus=None):
     method, path, body, _, _ = ENDPOINTS[ep]
     cmd = [bomb, "-c", str(connections), "-d", f"{duration}s", "-t", "5s", "-l", "-p", "r", "-o", "json"]
     if body:
         cmd += ["-m", method, "-H", "Content-Type: application/json", "-b", body]
     cmd.append(f"http://127.0.0.1:{port}{path}")
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    proc = popen_pinned(cmd, cpus, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out, err = proc.communicate()
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
     if quiet:
         return None
     line = [l for l in out.splitlines() if l.startswith("{")][-1]
@@ -215,7 +282,7 @@ def bombard(bomb, port, ep, connections, duration, quiet=False):
 
 def run(args):
     bomb = find_bombardier()
-    frameworks = args.frameworks.split(",") if args.frameworks else list(FRAMEWORKS)
+    frameworks = args.frameworks.split(",") if args.frameworks else [n for n in FRAMEWORKS if n not in EXPERIMENTS]
     endpoints = args.endpoints.split(",") if args.endpoints else list(ENDPOINTS)
     for n in frameworks:
         if n not in FRAMEWORKS:
@@ -227,6 +294,7 @@ def run(args):
         sys.exit(f"port {args.port} is in use (pick another with --port)")
     if not args.no_build:
         publish(FRAMEWORKS[n][0] for n in frameworks)
+    server_cpus, client_cpus = parse_cpus(args.server_cpus), parse_cpus(args.client_cpus)
 
     log_dir = tempfile.mkdtemp(prefix="liteapi-bench-")
     rounds = {n: {e: [] for e in endpoints} for n in frameworks}
@@ -237,18 +305,23 @@ def run(args):
             if name in failed:
                 continue
             log(f"round {r + 1}/{args.rounds}  {name}")
-            server = Server(name, args.port, log_dir)
+            server = Server(name, args.port, log_dir, server_cpus)
             try:
                 server.wait_ready()
                 verify(name, args.port, endpoints)
                 for ep in endpoints:
-                    bombard(bomb, args.port, ep, min(64, args.connections), args.warmup, quiet=True)
+                    bombard(bomb, args.port, ep, min(64, args.connections), args.warmup, quiet=True, cpus=client_cpus)
                 for ep in endpoints:
-                    res = bombard(bomb, args.port, ep, args.connections, args.duration)
+                    before = cpu_seconds(server.proc)
+                    res = bombard(bomb, args.port, ep, args.connections, args.duration, cpus=client_cpus)
+                    after = cpu_seconds(server.proc)
+                    served = res["req2xx"] + res["non2xx"]
+                    res["cpu_us_per_req"] = (after - before) / served * 1e6 if None not in (before, after) and served else None
                     rounds[name][ep].append(res)
+                    cpu = f"   CPU {res['cpu_us_per_req']:.2f} us/req" if res["cpu_us_per_req"] is not None else ""
                     log(f"  {ep:<10} {res['ok_per_sec']:>12,.0f} 2xx/s   p50 {res['p50_ms']:.2f} ms   "
-                        f"p99 {res['p99_ms']:.2f} ms" + (f"   non-2xx {res['non2xx']} errors {res['errors']}"
-                                                         if res["non2xx"] or res["errors"] else ""))
+                        f"p99 {res['p99_ms']:.2f} ms{cpu}" + (f"   non-2xx {res['non2xx']} errors {res['errors']}"
+                                                              if res["non2xx"] or res["errors"] else ""))
             except (RuntimeError, OSError, subprocess.CalledProcessError) as ex:
                 failed[name] = str(ex)
                 log(f"  FAILED: {ex}")
@@ -333,10 +406,12 @@ def report(args, frameworks, endpoints, rounds, failed, env):
             f"- **LiteAPI:** {env['liteapi']}; **FastEndpoints:** {env['fastendpoints']}",
             f"- **Load:** bombardier {env['bombardier']}".rstrip() + f", {args.connections} connections, "
             f"{args.duration} s per endpoint after a {args.warmup} s warm-up, HTTP/1.1 keep-alive over loopback "
-            f"(client and server on the same machine)",
+            "(client and server on the same machine"
+            + (f"; server on CPUs {args.server_cpus}" if args.server_cpus else "")
+            + (f", bombardier on CPUs {args.client_cpus}" if args.client_cpus else "") + ")",
             f"- **Rounds:** {args.rounds}, interleaved; each cell is the median round by RPS",
             *([f"- **Rust listener environment:** `{env['rust_env']}`"] if env.get("rust_env") else []),
-            "- **RPS** = 2xx responses per second", ""]
+            "- **RPS** = 2xx responses per second; **CPU** = the server's CPU time (user + kernel) per request", ""]
 
     out += ["## Rating (RPS)", ""]
     out.append("| # | Framework | Avg place | " + " | ".join(f"`{e}`" for e in endpoints) + " |")
@@ -370,12 +445,13 @@ def report(args, frameworks, endpoints, rounds, failed, env):
     out += ["## Per endpoint", ""]
     for e in endpoints:
         out += [f"### {ENDPOINTS[e][4]}", "",
-                "| # | Framework | RPS | p50 (ms) | p90 (ms) | p99 (ms) |",
-                "|---:|---|---:|---:|---:|---:|"]
+                "| # | Framework | RPS | p50 (ms) | p90 (ms) | p99 (ms) | CPU (µs/req) |",
+                "|---:|---|---:|---:|---:|---:|---:|"]
         for i, n in enumerate(ranked[e], 1):
             d = med[n][e]
+            cpu = f"{d['cpu_us_per_req']:.2f}" if d.get("cpu_us_per_req") is not None else "—"
             out.append(f"| {i} | {FRAMEWORKS[n][3]} | {d['ok_per_sec']:,.0f} | {d['p50_ms']:.2f} | "
-                       f"{d['p90_ms']:.2f} | {d['p99_ms']:.2f} |")
+                       f"{d['p90_ms']:.2f} | {d['p99_ms']:.2f} | {cpu} |")
         out.append("")
 
     if args.rounds > 1:
@@ -403,7 +479,8 @@ def report(args, frameworks, endpoints, rounds, failed, env):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--frameworks", help=f"comma list (default all): {', '.join(FRAMEWORKS)}")
+    p.add_argument("--frameworks", help=f"comma list (default all but the experiments: "
+                   f"{', '.join(sorted(EXPERIMENTS))}): {', '.join(FRAMEWORKS)}")
     p.add_argument("--endpoints", help=f"comma list (default all): {', '.join(ENDPOINTS)}")
     p.add_argument("--connections", type=int, default=256)
     p.add_argument("--duration", type=int, default=10, help="seconds per endpoint")
@@ -411,6 +488,8 @@ def main():
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--port", type=int, default=5080)
     p.add_argument("--no-build", action="store_true", help="use the existing bin/publish folders")
+    p.add_argument("--server-cpus", help="pin the server to these CPUs, e.g. 0-7 (Linux, Windows)")
+    p.add_argument("--client-cpus", help="pin bombardier to these CPUs, e.g. 8-15")
     p.add_argument("--out", help="results file stem (default results/<date>-<os>)")
     args = p.parse_args()
 

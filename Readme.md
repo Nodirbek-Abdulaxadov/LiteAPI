@@ -102,10 +102,11 @@ handlers. Use `LiteRequest` in handlers, not `HttpListenerRequest` (managed host
 | `LiteServerOptions.MaxRequestBodyBytes` | 10 MiB |
 
 Also: `LITEAPI_RUST_MAX_HEADER_BYTES` (64 KiB), `LITEAPI_RUST_READ_TIMEOUT_SECS` /
-`LITEAPI_RUST_IDLE_TIMEOUT_SECS` (30 s / 15 s), `LiteServerOptions.RunHandlersInline`.
-The packages turn on Server GC, the route generator and a thread-pool spin limit of 20 (the listener
-feeds the pool from its own threads; idle workers spinning at the default limit waste CPU); opt out
-with `<ServerGarbageCollection>`, `<LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes>` or
+`LITEAPI_RUST_IDLE_TIMEOUT_SECS` (30 s / 15 s), `LITEAPI_RUST_DIRECT_WRITE=0` (responses written by
+the listener's I/O threads instead of the thread that completes them), `LiteServerOptions.RunHandlersInline`.
+The packages turn on Server GC, the route generator and, except on Windows, a thread-pool spin limit
+of 20 (the listener feeds the pool from its own threads; idle workers spinning at the default limit
+waste CPU); opt out with `<ServerGarbageCollection>`, `<LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes>` or
 `<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>`.
 
 ## Building from source

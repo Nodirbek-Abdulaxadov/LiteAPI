@@ -15,6 +15,10 @@ ways of writing an API, on the same six endpoints:
 | `aspnet-minimal-spin20` | `AspNetMinimal/` | Minimal API on Kestrel with the thread-pool spin limit LiteAPI.Native sets (20) |
 | `aspnet-minimal-inline` | `AspNetMinimal/` | Minimal API, Kestrel running handlers inline (`UnsafePreferInlineScheduling`, as TechEmpower) |
 | `aspnet-minimal-rust-inline` | `AspNetMinimal/` (`rust`) | Minimal API on the Rust listener, handlers inline (`RunHandlersInline`) |
+| `aspnet-minimal-rust-nodirect`, `aspnet-controllers-rust-nodirect`, `liteapi-rust-nodirect` | | the Rust variants with the listener's direct writes off (`LITEAPI_RUST_DIRECT_WRITE=0`) |
+| `aspnet-minimal-rust-spin20` | `AspNetMinimal/` (`rust`) | Minimal API on the Rust listener with spin limit 20 on every OS (the package leaves Windows at the default) |
+
+The last five rows are experiments: they run only when named in `--frameworks`.
 
 | Endpoint | Request | Exercises |
 |---|---|---|
@@ -38,7 +42,14 @@ python3 benchmarks/bench.py --frameworks liteapi-rust,aspnet-minimal --endpoints
 ```
 
 Options: `--connections` (256), `--duration` (10 s per endpoint), `--warmup` (3 s per endpoint),
-`--rounds` (3), `--port` (5080), `--no-build` (reuse `*/bin/publish`), `--out` (result file stem).
+`--rounds` (3), `--port` (5080), `--no-build` (reuse `*/bin/publish`), `--out` (result file stem),
+`--server-cpus` / `--client-cpus` (e.g. `0-7` / `8-19`: bind the server and bombardier to separate
+CPUs, Linux and Windows).
+
+With one machine for both sides, an unpinned run lets the server borrow the client's cores and
+the other way round, which flatters whichever server leaves more CPU idle. Pinned runs come
+closer to a server on its own box; the per-endpoint tables also give the server's CPU time per
+request, which shows efficiency even when the RPS numbers are noisy.
 
 The script publishes every app in Release, then per round starts one server at a time,
 checks that every endpoint returns exactly the expected status and body, warms each

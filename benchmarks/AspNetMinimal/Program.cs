@@ -18,7 +18,12 @@ if (Environment.GetEnvironmentVariable("BENCH_TLS") == "1")
     using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
     var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
         "CN=localhost", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
-    var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+    using var selfSigned = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+    // Through PFX: on Windows SChannel refuses the ephemeral key CreateSelfSigned
+    // makes, and LiteAPI needs the key exportable to hand it to the listener.
+    var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(
+        selfSigned.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null,
+        System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.Exportable);
     builder.WebHost.ConfigureKestrel(o => o.ConfigureHttpsDefaults(h => h.ServerCertificate = cert));
     builder.Services.Configure<LiteRustServerOptions>(o => o.ServerCertificate = cert);
 }

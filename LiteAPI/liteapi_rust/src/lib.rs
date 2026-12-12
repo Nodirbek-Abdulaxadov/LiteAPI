@@ -84,6 +84,16 @@
 //! | `LITEAPI_RUST_READ_TIMEOUT_SECS` | `30`             | Time to receive one request once it has started |
 //! | `LITEAPI_RUST_IDLE_TIMEOUT_SECS` | `15`             | Keep-alive idle time between requests           |
 //! | `LITEAPI_RUST_RUNTIME`           | Windows: `sharded`, else `shared` | Runtime layout, see below      |
+//! | `LITEAPI_RUST_DIRECT_WRITE`      | on (`0`: off)    | Direct writes, see below                        |
+//!
+//! ## Direct writes
+//! A keep-alive HTTP/1.1 request on a plain socket, with nothing after it in
+//! the input, goes out "direct": `liteapi_complete` writes the response to
+//! the socket itself, on the calling thread, and wakes the connection only
+//! when it has to (the socket did not take it all, the connection closes, or
+//! the client already sent more). Otherwise the connection sleeps until the
+//! client's next request, so its I/O thread wakes once per request, not
+//! twice. Pipelined input, TLS, HTTP/2 and streams take the channel path.
 //!
 //! ## Runtime layout
 //! - `shared`: one multi-thread runtime. One I/O driver serves every
@@ -98,8 +108,8 @@
 use std::ffi::c_void;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -126,6 +136,8 @@ const FLUSH_THRESHOLD: usize = 64 * 1024;
 /// Buffers that grew past this (a big body / response) are shrunk back afterwards.
 const RETAIN_LIMIT: usize = 1024 * 1024;
 const MAX_CHUNK_LINE: usize = 4 * 1024;
+/// Read-ahead room while a direct-write request is out (a next request usually fits).
+const SPILL_CHUNK: usize = 4 * 1024;
 /// A streamed response past this much unsent output makes `liteapi_write` return `WRITE_WAIT`.
 const STREAM_HIGH_WATER: usize = 256 * 1024;
 /// ... and `on_drain` comes once it is back under this.
@@ -307,6 +319,9 @@ struct Settings {
     body_stream_threshold: u64,
     quiet: bool,
     http2: bool,
+    /// `liteapi_complete` writes a keep-alive response to the socket itself
+    /// (see "Direct writes"); `LITEAPI_RUST_DIRECT_WRITE=0` turns it off.
+    direct_write: bool,
     max_concurrent: usize,
     max_body_bytes: u64,
     max_header_bytes: usize,
@@ -372,6 +387,10 @@ impl Settings {
             },
             quiet: cfg.is_some_and(|c| (c.flags & CONFIG_FLAG_QUIET) != 0),
             http2: !cfg.is_some_and(|c| (c.flags & CONFIG_FLAG_HTTP1_ONLY) != 0),
+            direct_write: !matches!(
+                std::env::var("LITEAPI_RUST_DIRECT_WRITE").ok().as_deref().map(str::trim),
+                Some("0") | Some("false") | Some("off")
+            ),
             max_concurrent: pick(cfg.map_or(0, |c| c.max_concurrent as u64), "LITEAPI_RUST_MAX_CONCURRENT", 0) as usize,
             max_body_bytes: pick(cfg.map_or(0, |c| c.max_body_bytes), "LITEAPI_RUST_MAX_BODY_BYTES", 0),
             max_header_bytes: pick(
@@ -546,6 +565,8 @@ struct Pending {
     stream: Option<Streaming>,
     /// An HTTP/2 stream: no `Connection` headers, no chunk framing.
     h2: bool,
+    /// Direct write (see "Direct writes"): the socket `liteapi_complete` writes to.
+    direct: Option<RawSock>,
     _permit: Option<OwnedSemaphorePermit>,
 }
 
@@ -577,6 +598,12 @@ struct StreamCtl {
     credit: AtomicUsize,
     /// `liteapi_consume` gave credit back.
     credit_notify: Notify,
+    /// Direct write handshake: `D_*`.
+    direct: AtomicU8,
+    /// A direct-write response's `Frame::Done` (what the socket did not take), at `D_DONE`.
+    done: Mutex<Option<Frame>>,
+    /// The connection is wanted: the response is done (and needs it) or went streaming.
+    done_notify: Notify,
 }
 
 impl StreamCtl {
@@ -587,8 +614,70 @@ impl StreamCtl {
             closed: AtomicBool::new(false),
             credit: AtomicUsize::new(0),
             credit_notify: Notify::new(),
+            direct: AtomicU8::new(D_OFF),
+            done: Mutex::new(None),
+            done_notify: Notify::new(),
         }
     }
+}
+
+// Direct writes. A keep-alive HTTP/1.1 request on a plain socket with nothing
+// after it in the input goes out "direct": `liteapi_complete` writes the
+// response to the socket on the calling thread, and the connection does not
+// wait for it. It waits for the client's next bytes instead, which come only
+// after the response anyway, so the I/O thread is woken once per request
+// instead of twice. The connection reads ahead into `spill` meanwhile (never
+// into the buffer the view points into).
+/// The response comes through the channel (not direct, or it went streaming).
+const D_OFF: u8 = 0;
+/// The connection is not waiting for the response: `liteapi_complete` leaves it asleep.
+const D_ARMED: u8 = 1;
+/// The connection waits for the response: `liteapi_complete` wakes it.
+const D_LISTENING: u8 = 2;
+/// Completed: the frame is in `StreamCtl::done`.
+const D_DONE: u8 = 3;
+
+#[cfg(unix)]
+type RawSock = std::os::fd::RawFd;
+#[cfg(windows)]
+type RawSock = std::os::windows::io::RawSocket;
+
+fn raw_sock(stream: &TcpStream) -> RawSock {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        stream.as_raw_fd()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        stream.as_raw_socket()
+    }
+}
+
+/// Writes as much of `buf` as the (non-blocking) socket takes now and returns
+/// how much that was. The connection owns the socket and keeps it open until
+/// it has seen the response done.
+fn send_now(sock: RawSock, buf: &[u8]) -> io::Result<usize> {
+    use std::io::Write;
+    // Borrowed, never closed here. std's send passes MSG_NOSIGNAL where it exists.
+    #[cfg(unix)]
+    let s = std::mem::ManuallyDrop::new(unsafe { <std::net::TcpStream as std::os::fd::FromRawFd>::from_raw_fd(sock) });
+    #[cfg(windows)]
+    let s = std::mem::ManuallyDrop::new(unsafe {
+        <std::net::TcpStream as std::os::windows::io::FromRawSocket>::from_raw_socket(sock)
+    });
+    let mut written = 0;
+    while written < buf.len() {
+        match (&*s).write(&buf[written..]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => written += n,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(written)
 }
 
 /// Per-connection memory the view points into. Boxed so its address never
@@ -762,7 +851,7 @@ pub unsafe extern "C" fn liteapi_complete(
     }
     let p = *Box::from_raw(handle as *mut Pending);
     let abort = (flags & COMPLETE_FLAG_ABORT) != 0;
-    let close = abort || !p.keep_alive || (flags & COMPLETE_FLAG_CLOSE) != 0 || p.shared.stopping.load(Ordering::Acquire);
+    let mut close = abort || !p.keep_alive || (flags & COMPLETE_FLAG_CLOSE) != 0 || p.shared.stopping.load(Ordering::Acquire);
 
     let mut out = p.out;
     if !abort {
@@ -777,10 +866,35 @@ pub unsafe extern "C" fn liteapi_complete(
         out.extend_from_slice(body);
     }
 
-    // Count down before waking the connection: once this is visible the
-    // managed side has stopped reading the view.
+    let Some(sock) = p.direct else {
+        // Count down before waking the connection: once this is visible the
+        // managed side has stopped reading the view.
+        p.shared.pending.fetch_sub(1, Ordering::AcqRel);
+        let _ = p.tx.send(Frame::Done { out, close, trailers: Vec::new(), abort });
+        return OK;
+    };
+
+    // Direct: write it here. What the socket does not take now (and a
+    // closing connection) is left to the connection, which is woken for it.
+    if !abort && !out.is_empty() {
+        match send_now(sock, &out) {
+            Ok(n) if n == out.len() => out.clear(),
+            Ok(n) => {
+                out.drain(..n);
+            }
+            Err(_) => {
+                out.clear();
+                close = true;
+            }
+        }
+    }
+    let quiet = !close && out.is_empty();
+    // After the write: the socket stays open while this is non-zero.
     p.shared.pending.fetch_sub(1, Ordering::AcqRel);
-    let _ = p.tx.send(Frame::Done { out, close, trailers: Vec::new(), abort });
+    *p.ctl.done.lock().unwrap_or_else(|e| e.into_inner()) = Some(Frame::Done { out, close, trailers: Vec::new(), abort });
+    if p.ctl.direct.swap(D_DONE, Ordering::AcqRel) != D_ARMED || !quiet {
+        p.ctl.done_notify.notify_one();
+    }
     OK
 }
 
@@ -805,6 +919,11 @@ pub unsafe extern "C" fn liteapi_begin(handle: *mut c_void, head: *const u8, hea
     let upgrade = (flags & BEGIN_FLAG_UPGRADE) != 0;
     if upgrade && p.h2 {
         return ERR_STATE;
+    }
+    if p.direct.take().is_some() {
+        // Streaming goes through the channel: have the connection listen to it.
+        p.ctl.direct.store(D_OFF, Ordering::Release);
+        p.ctl.done_notify.notify_one();
     }
     let close = upgrade || !p.keep_alive || (flags & COMPLETE_FLAG_CLOSE) != 0 || p.shared.stopping.load(Ordering::Acquire);
     p.stream = Some(Streaming { chunked: !upgrade && !p.h2 && (flags & BEGIN_FLAG_CHUNKED) != 0, close });
@@ -1543,6 +1662,65 @@ fn pump(inbound: &mut Inbound, inbuf: &[u8], cursor: &mut usize, credit: &Atomic
     }
 }
 
+enum DirectEnd {
+    /// The response is done: its `Frame::Done`.
+    Done(Frame),
+    /// `liteapi_begin`: the response streams through the channel.
+    Channel,
+}
+
+/// Waits out a direct-write request (see "Direct writes"): asleep until the
+/// client sends again (or goes away, or the idle time passes, or the server
+/// stops), unless the response wants the connection first. Whatever the
+/// client sends lands in `spill`. `client_gone` runs when the client closed
+/// before the response was done. Returns the end and whether the client closed.
+async fn wait_direct<S: Conn>(
+    stream: &mut S,
+    ctl: &StreamCtl,
+    spill: &mut Vec<u8>,
+    shutdown: &mut watch::Receiver<bool>,
+    idle: Duration,
+    mut client_gone: impl FnMut(),
+) -> (DirectEnd, bool) {
+    let mut listening = false;
+    let mut eof = false;
+    let mut stop_seen = false;
+    loop {
+        match ctl.direct.load(Ordering::Acquire) {
+            D_DONE => {
+                let frame = ctl.done.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return (DirectEnd::Done(frame.unwrap_or(Frame::Done { out: Vec::new(), close: true, trailers: Vec::new(), abort: true })), eof);
+            }
+            D_OFF => return (DirectEnd::Channel, eof),
+            _ => {}
+        }
+        if spill.capacity() == spill.len() {
+            spill.reserve(SPILL_CHUNK);
+        }
+        let woke_by_client = tokio::select! {
+            biased;
+            _ = ctl.done_notify.notified() => false,
+            r = tokio::time::timeout(idle, stream.read_buf(spill)), if !listening => {
+                if !matches!(r, Ok(Ok(n)) if n > 0) {
+                    eof = matches!(r, Ok(_));
+                }
+                true
+            }
+            _ = shutdown.changed(), if !listening && !stop_seen => {
+                stop_seen = true;
+                true
+            }
+        };
+        // From now on the response must wake the connection (unless it is done already).
+        if woke_by_client && ctl.direct.compare_exchange(D_ARMED, D_LISTENING, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            listening = true;
+            if eof {
+                client_gone();
+            }
+        }
+    }
+}
+
 async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
     let tls_flag = if stream.is_tls() { REQ_FLAG_TLS } else { 0 };
     let ip = peer.ip().to_string();
@@ -1560,6 +1738,9 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
     let mut inbuf: Vec<u8> = Vec::with_capacity(READ_CHUNK);
     let mut start = 0usize; // first unconsumed byte of `inbuf`
     let mut out: Vec<u8> = Vec::with_capacity(READ_CHUNK);
+    // Read ahead while a direct-write request is out (see "Direct writes").
+    let mut spill: Vec<u8> = Vec::new();
+    let raw = if stream.is_tls() || !sh.s.direct_write { None } else { Some(raw_sock(stream.tcp())) };
     let mut chunked_body: Vec<u8> = Vec::new();
     let mut offsets: Vec<[u32; 4]> = Vec::with_capacity(32);
     let mut scratch = Box::new(Scratch {
@@ -1762,6 +1943,9 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
         // Unique per process without a shared counter: the connection id in
         // the high bits, this connection's request count in the low 24.
         let request_id = (connection_id << 24) | (request_seq & 0xFF_FFFF);
+        // Direct write: keep-alive, nothing after this request in the input
+        // (pipelined responses are batched instead), no inbound stream.
+        let direct = raw.filter(|_| head.keep_alive && !head.upgrade && !stream_body && end == inbuf.len() && spill.is_empty());
         let ctx = {
             let base = unsafe { inbuf.as_ptr().add(start) };
             let at = |(offset, len): (usize, usize)| Slice { ptr: unsafe { base.add(offset) }, len };
@@ -1801,6 +1985,7 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
 
             ctl.queued.store(0, Ordering::SeqCst);
             ctl.credit.store(if stream_body { STREAM_WINDOW } else { 0 }, Ordering::SeqCst);
+            ctl.direct.store(if direct.is_some() { D_ARMED } else { D_OFF }, Ordering::Release);
             let pending = Box::new(Pending {
                 tx: tx.clone(),
                 out: std::mem::take(&mut out),
@@ -1810,6 +1995,7 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
                 ctl: ctl.clone(),
                 stream: None,
                 h2: false,
+                direct,
                 _permit: permit,
             });
             sh.pending.fetch_add(1, Ordering::AcqRel);
@@ -1842,6 +2028,26 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
                 unsafe { cb(ctx, request_id, bytes.as_ptr(), bytes.len(), flags) };
             }
         };
+        let mut preset: Option<Frame> = None;
+        if direct.is_some() {
+            let gone = || {
+                if let (Some(cb), false) = (abort_cb, abort_sent) {
+                    abort_sent = true;
+                    unsafe { cb(ctx, request_id) };
+                }
+            };
+            let (finish, eof) = wait_direct(&mut stream, &ctl, &mut spill, &mut shutdown, s.idle_timeout, gone).await;
+            if eof {
+                must_close = true;
+            }
+            // The client spoke (or closed): nothing left to watch for.
+            if eof || !spill.is_empty() {
+                watch_peer = false;
+            }
+            if let DirectEnd::Done(frame) = finish {
+                preset = Some(frame);
+            }
+        }
         let done_close;
         loop {
             // Feed what is buffered, within the credit.
@@ -1869,11 +2075,15 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
                 }
             }
 
-            let wake = tokio::select! {
+            let wake = if let Some(frame) = preset.take() {
+                Wake::Frame(Some(frame))
+            } else {
+                tokio::select! {
                 biased;
                 frame = rx.recv() => Wake::Frame(frame),
                 ev = sock_event(&mut stream, &mut inbuf, sock, s.read_timeout), if sock != SockMode::Off => Wake::Sock(ev),
                 _ = ctl.credit_notify.notified(), if wait_credit => Wake::Credit,
+                }
             };
             match wake {
                 Wake::Frame(Some(Frame::Done { out: tail, close, .. })) => {
@@ -1977,6 +2187,11 @@ async fn serve<S: Conn>(mut stream: S, peer: SocketAddr, sh: Arc<Shared>) {
             if inbuf.capacity() > RETAIN_LIMIT {
                 inbuf.shrink_to(READ_CHUNK);
             }
+        }
+        // What the client sent while a direct-write request was out.
+        if !spill.is_empty() {
+            inbuf.extend_from_slice(&spill);
+            spill.clear();
         }
         if chunked_body.capacity() > RETAIN_LIMIT {
             chunked_body = Vec::new();
@@ -2224,6 +2439,7 @@ async fn h2_stream(
             ctl: ctl.clone(),
             stream: None,
             h2: true,
+            direct: None,
             _permit: permit,
         });
         sh.pending.fetch_add(1, Ordering::AcqRel);

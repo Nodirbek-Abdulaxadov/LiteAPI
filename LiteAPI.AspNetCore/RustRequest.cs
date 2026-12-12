@@ -127,6 +127,31 @@ internal abstract class RustRequest :
 
     // ---- request in -------------------------------------------------------
 
+    // A request taken in on the thread that runs it (see Defer), until then.
+    private nint _deferredView;
+
+    /// <summary>
+    /// Takes the request in later, in <see cref="InitDeferred"/> on the thread
+    /// pool, instead of on the listener's I/O thread: the view stays valid
+    /// until the response goes (not so with a streamed body: Init then).
+    /// The request id is set now, so a disconnect is not missed meanwhile.
+    /// </summary>
+    public unsafe void Defer(nint handle, NativeMethods.RequestView* view)
+    {
+        _handle = handle;
+        _deferredView = (nint)view;
+        Volatile.Write(ref _requestId, view->RequestId);
+    }
+
+    /// <summary>The <see cref="Init"/> that <see cref="Defer"/> put off, if any.</summary>
+    protected unsafe void InitDeferred()
+    {
+        if (_deferredView == 0) return;
+        var view = (NativeMethods.RequestView*)_deferredView;
+        _deferredView = 0;
+        Init(_handle, view);
+    }
+
     public unsafe void Init(nint handle, NativeMethods.RequestView* view)
     {
         _handle = handle;
@@ -933,6 +958,7 @@ internal sealed class RustRequest<TContext>(Dispatcher<TContext> owner, IHttpApp
         TContext context;
         try
         {
+            InitDeferred();
             context = app.CreateContext(this);
         }
         catch

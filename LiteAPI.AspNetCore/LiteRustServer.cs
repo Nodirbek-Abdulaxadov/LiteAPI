@@ -282,7 +282,12 @@ internal sealed unsafe class Dispatcher<TContext>(IHttpApplication<TContext> app
         else
             request = new RustRequest<TContext>(this, app, options);
 
-        request.Init(handle, view);
+        // Copying the request out waits for the thread pool, off the I/O thread,
+        // unless its body streams (that view lasts only through this call).
+        if (options.RunHandlersInline || (view->Flags & NativeMethods.RequestBodyStream) != 0)
+            request.Init(handle, view);
+        else
+            request.Defer(handle, view);
         if (options.RunHandlersInline)
             request.Execute();
         else

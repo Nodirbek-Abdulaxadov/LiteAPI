@@ -32,6 +32,9 @@ public record EchoBody(int Id, string Name);
 /// <summary>Starts one listener (one per process at a time) with a set of test routes.</summary>
 public class RustListenerFixture : IAsyncLifetime
 {
+    /// <summary>16 MiB: more than a socket takes at once, so a direct write leaves the rest to the connection.</summary>
+    public static readonly string BigText = string.Concat(Enumerable.Repeat("0123456789abcdef", 1024 * 1024));
+
     public int Port { get; private set; }
     private LiteWebApplication? _app;
     private Task? _run;
@@ -63,6 +66,7 @@ public class RustListenerFixture : IAsyncLifetime
             return Response.Text("late");
         });
         _app.Get("/boom", Response () => throw new InvalidOperationException("boom"));
+        _app.Get("/big", () => Response.Text(BigText));
         _app.Post("/echo", ([FromBody] EchoBody body) => Response.OkJson(body));
         _app.Post("/raw", async (LiteRequest req) =>
         {
@@ -118,6 +122,34 @@ public class RustListenerTests(RustListenerFixture fixture) : IClassFixture<Rust
         Assert.Equal("pong", (await conn.ReadResponseAsync()).Body);
         Assert.Equal("{\"id\":7,\"name\":\"seven\"}", (await conn.ReadResponseAsync()).Body);
         Assert.Equal("item 5", (await conn.ReadResponseAsync()).Body);
+    }
+
+    [RustListenerFact]
+    public async Task Request_sent_while_the_previous_one_runs_is_answered_after_it()
+    {
+        using var conn = await RawHttp.ConnectAsync(Port);
+        await conn.SendAsync("GET /delay HTTP/1.1\r\nHost: t\r\n\r\n");
+        await Task.Delay(5);
+        await conn.SendAsync("GET /ping HTTP/1.1\r\nHost: t\r\n\r\n");
+
+        Assert.Equal("late", (await conn.ReadResponseAsync()).Body);
+        Assert.Equal("pong", (await conn.ReadResponseAsync()).Body);
+    }
+
+    [RustListenerFact]
+    public async Task Response_larger_than_the_socket_takes_arrives_whole_and_the_connection_goes_on()
+    {
+        using var conn = await RawHttp.ConnectAsync(Port);
+        await conn.SendAsync("GET /big HTTP/1.1\r\nHost: t\r\n\r\n");
+        await Task.Delay(300); // not reading: the socket fills up
+
+        var (status, body) = await conn.ReadLargeResponseAsync();
+        Assert.Equal(200, status);
+        Assert.Equal(RustListenerFixture.BigText.Length, body.Length);
+        Assert.True(Encoding.ASCII.GetBytes(RustListenerFixture.BigText).AsSpan().SequenceEqual(body));
+
+        await conn.SendAsync("GET /ping HTTP/1.1\r\nHost: t\r\n\r\n");
+        Assert.Equal("pong", (await conn.ReadResponseAsync()).Body);
     }
 
     [RustListenerFact]
@@ -376,6 +408,31 @@ internal sealed class RawHttp : IDisposable
         var body = Encoding.UTF8.GetString(_buffer, _start, length);
         _start += length;
         return new Result(status, headers, body);
+    }
+
+    /// <summary>A response whose body may exceed the buffer: the status and the body bytes.</summary>
+    public async Task<(int Status, byte[] Body)> ReadLargeResponseAsync()
+    {
+        int headEnd;
+        while ((headEnd = IndexOf("\r\n\r\n"u8)) < 0)
+            await FillAsync();
+        var head = Encoding.ASCII.GetString(_buffer, _start, headEnd - _start);
+        _start = headEnd + 4;
+        var lines = head.Split("\r\n");
+        var length = int.Parse(lines.First(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))[15..].Trim());
+
+        var body = new byte[length];
+        var got = Math.Min(length, _end - _start);
+        Buffer.BlockCopy(_buffer, _start, body, 0, got);
+        _start += got;
+        while (got < length)
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var n = await _stream.ReadAsync(body.AsMemory(got), cts.Token);
+            if (n == 0) throw new EndOfStreamException("Server closed the connection.");
+            got += n;
+        }
+        return (int.Parse(lines[0].Split(' ')[1]), body);
     }
 
     /// <summary>True when the server has closed its side (EOF within a short wait).</summary>

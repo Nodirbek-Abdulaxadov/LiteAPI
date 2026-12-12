@@ -6,12 +6,17 @@
     busy machine costs more than it saves. 20 measured best for LiteAPI's
     listener (Linux, 20 cores, Minimal API on UseLiteRust): about +12%
     requests per second and a lower p99 at 256 connections, +7–18% at 64,
-    unchanged at 8. Written into the app's runtimeconfig.json. Set
-    <LiteApiThreadPoolSpinLimit> to another number, or to false to keep the
-    runtime's default. DOTNET_ThreadPool_UnfairSemaphoreSpinLimit still wins.
+    unchanged at 8. On Windows it costs instead (-21% at 8 connections, -4%
+    at 256), so it is left out there: when the RuntimeIdentifier is win-*, or,
+    with no RuntimeIdentifier, when the build runs on Windows. Written into the
+    app's runtimeconfig.json. Set <LiteApiThreadPoolSpinLimit> to another
+    number, or to false to keep the runtime's default.
+    DOTNET_ThreadPool_UnfairSemaphoreSpinLimit still wins.
   -->
   <PropertyGroup Condition="'$(LiteApiThreadPoolSpinLimit)' == ''">
-    <LiteApiThreadPoolSpinLimit>20</LiteApiThreadPoolSpinLimit>
+    <LiteApiThreadPoolSpinLimit Condition="'$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('win'))">false</LiteApiThreadPoolSpinLimit>
+    <LiteApiThreadPoolSpinLimit Condition="'$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">false</LiteApiThreadPoolSpinLimit>
+    <LiteApiThreadPoolSpinLimit Condition="'$(LiteApiThreadPoolSpinLimit)' == ''">20</LiteApiThreadPoolSpinLimit>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(LiteApiThreadPoolSpinLimit)' != 'false' and '$(OutputType)' == 'Exe'">

@@ -38,5 +38,5 @@ Options: `builder.WebHost.UseLiteRust(o => { o.WorkerThreads = 8; o.MaxRequestBo
 - Measured against Kestrel with the same app: Linux ~15% (Minimal API) to ~21% (controllers) more
   RPS; Windows about on par (−4% to −6%; +18% with `RunHandlersInline` against Kestrel's inline mode).
 - The native listener comes from the `LiteAPI.Native` package (shared with LiteAPI.Core), which also
-  sets the thread-pool spin limit to 20 in the app's runtimeconfig (`<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>`
-  keeps the runtime's default).
+  sets the thread-pool spin limit to 20 in the app's runtimeconfig, except on Windows
+  (`<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>` keeps the runtime's default).

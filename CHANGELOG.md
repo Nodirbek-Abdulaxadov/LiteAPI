@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Performance — direct writes
+
+- A keep-alive HTTP/1.1 response is written to the socket by the thread that completes it (`liteapi_complete`), and the connection does not wait for it: it sleeps until the client's next request, which comes only after the response anyway. Before, every response woke the connection's I/O thread a second time to write it — a cross-thread wake per request (on Windows a completion-port post). Pipelined requests, TLS, HTTP/2, streamed bodies and streamed responses keep the old path. `LITEAPI_RUST_DIRECT_WRITE=0` turns it off.
+- LiteAPI.AspNetCore copies a request out of the native view on the thread pool, as the request starts, instead of on the I/O thread (still on the I/O thread when its body streams: that view lasts only through `on_request`).
+- Measured with the server on its own cores (Linux, 8 P-cores for the server, 12 E-cores for bombardier, `/json`): Minimal API on the listener at 256 connections 846k → 1.10–1.13M RPS against Kestrel's 1.08–1.15M, 6.1 µs CPU per request (8.2 before; Kestrel 6.0), p99 0.68–0.77 ms (Kestrel 0.88–1.24); controllers 7.2 µs CPU per request against Kestrel's 7.5–7.8 (7.9 before); at 8 connections 443k vs 395k before and Kestrel's 342k. LiteAPI.Core on the listener: 853k → 1.12M at 256 connections, 369k → 434k at 8. (Earlier numbers here were measured with server and client sharing all 20 cores, which hid how much CPU the listener spent per request.)
+
 ### Added — TLS and HTTP/2 in the Rust listener
 
 - **TLS** (rustls, TLS 1.2/1.3): `https://` addresses next to `http://` ones; the certificate comes from .NET (`LiteRustServerOptions.ServerCertificate` / `LiteServerOptions.ServerCertificate`, plus an optional chain; the key must be exportable — `X509Certificate2.CreateFromPemFile` works). `Request.IsHttps` / `Scheme` are set.
@@ -16,7 +22,7 @@
 ### Added — `LiteAPI.Native` package
 
 - The Rust listener's binaries (win/linux/osx × x64/arm64) and its interop now live in one package that LiteAPI.Core and LiteAPI.AspNetCore both depend on. One copy of the native library per app (referencing both packages no longer puts two `liteapi_rust` files in the publish output), one C# definition of the ABI structs instead of two.
-- Its build targets write a thread-pool spin limit of 20 into the app's runtimeconfig (`<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>` keeps the runtime's 70). The listener hands the pool one small work item per request from its own threads, and with the default limit idle workers spun and yielded the CPU between them — 1.4 involuntary context switches per request against Kestrel's 0.2. Minimal API on the listener at 256 connections: +12–15% RPS and p99 1.0 → 0.85 ms; at 64 connections +7–18%; at 8 unchanged. Kestrel itself did not gain from it at saturation.
+- Its build targets write a thread-pool spin limit of 20 into the app's runtimeconfig (`<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>` keeps the runtime's 70), except for Windows targets (a `win-*` RuntimeIdentifier, or a build on Windows without one): there it cost 21% RPS at 8 connections and 4% at 256. The listener hands the pool one small work item per request from its own threads, and with the default limit idle workers spun and yielded the CPU between them — 1.4 involuntary context switches per request against Kestrel's 0.2. Minimal API on the listener at 256 connections: +12–15% RPS and p99 1.0 → 0.85 ms; at 64 connections +7–18%; at 8 unchanged. Kestrel itself did not gain from it at saturation.
 
 ### Changed — native ABI v5
 
