@@ -43,6 +43,7 @@ FRAMEWORKS = {
                                 "ASP.NET Core Web API (controllers) on the Rust listener"),
     "aspnet-minimal": ("AspNetMinimal", "AspNetMinimal.dll", [], "ASP.NET Core Minimal API"),
     "aspnet-minimal-rust": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"], "ASP.NET Core Minimal API on the Rust listener"),
+    "aspnet-minimal-spin20": ("AspNetMinimal", "AspNetMinimal.dll", [], "ASP.NET Core Minimal API, thread-pool spin limit 20"),
     "aspnet-minimal-inline": ("AspNetMinimal", "AspNetMinimal.dll", [], "ASP.NET Core Minimal API, Kestrel inline"),
     "aspnet-minimal-rust-inline": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
                                    "ASP.NET Core Minimal API on the Rust listener, inline"),
@@ -53,12 +54,20 @@ FRAMEWORKS = {
 
 USER_BODY = '{"name":"Jane Roe","email":"jane@example.com","age":28}'
 
-# Extra environment per framework: the "inline" variants run handlers on the
+# Extra environment per framework. The "inline" variants run handlers on the
 # I/O thread (Kestrel: UnsafePreferInlineScheduling + inline socket completions,
 # as TechEmpower runs it; Rust listener: no hop to the thread pool).
+# The LiteAPI.Native package writes a thread-pool spin limit of 20 into the
+# runtimeconfig of apps that use it; the ASP.NET apps here reference the
+# projects, not the package, so their Rust variants get it from the
+# environment. "aspnet-minimal-spin20" is Kestrel with the same setting.
+SPIN = {"DOTNET_ThreadPool_UnfairSemaphoreSpinLimit": "20"}
 FRAMEWORK_ENV = {
+    "aspnet-minimal-rust": SPIN,
+    "aspnet-controllers-rust": SPIN,
+    "aspnet-minimal-spin20": SPIN,
     "aspnet-minimal-inline": {"KESTREL_INLINE": "1", "DOTNET_SYSTEM_NET_SOCKETS_INLINE_COMPLETIONS": "1"},
-    "aspnet-minimal-rust-inline": {"LITEAPI_RUST_INLINE": "1"},
+    "aspnet-minimal-rust-inline": {"LITEAPI_RUST_INLINE": "1", **SPIN},
 }
 
 # name -> (method, path, body, expected response, description)

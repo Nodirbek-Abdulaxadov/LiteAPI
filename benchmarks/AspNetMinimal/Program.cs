@@ -11,6 +11,17 @@ if (args.Contains("rust"))   // Kestrel → LiteAPI's Rust listener (LITEAPI_RUS
 // Experiment: Kestrel's own inline mode (as TechEmpower runs it), to compare with LITEAPI_RUST_INLINE.
 if (Environment.GetEnvironmentVariable("KESTREL_INLINE") == "1")
     builder.WebHost.UseSockets(o => o.UnsafePreferInlineScheduling = true);
+// Experiment: TLS on both servers with a throwaway self-signed certificate made
+// in memory (BENCH_TLS=1), for https:// addresses in ASPNETCORE_URLS.
+if (Environment.GetEnvironmentVariable("BENCH_TLS") == "1")
+{
+    using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+    var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+        "CN=localhost", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+    var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+    builder.WebHost.ConfigureKestrel(o => o.ConfigureHttpsDefaults(h => h.ServerCertificate = cert));
+    builder.Services.Configure<LiteRustServerOptions>(o => o.ServerCertificate = cert);
+}
 
 var app = builder.Build();
 
@@ -21,4 +32,7 @@ app.MapGet("/users/{id}", (int id) => BenchData.UserById(id));
 app.MapGet("/search", (string q, int page) => BenchData.Search(q, page));
 app.MapPost("/users", (CreateUserRequest body) => BenchData.Create(body));
 
-app.Run($"http://127.0.0.1:{BenchData.Port()}");
+if (Environment.GetEnvironmentVariable("ASPNETCORE_URLS") is { Length: > 0 })
+    app.Run();
+else
+    app.Run($"http://127.0.0.1:{BenchData.Port()}");

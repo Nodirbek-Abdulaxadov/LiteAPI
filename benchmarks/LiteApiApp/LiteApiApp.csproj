@@ -2,8 +2,9 @@
 
   <!--
     Builds against the repo's LiteAPI sources (not the NuGet package) and wires
-    them up the way the package does: the route generator as an analyzer and
-    the package's build targets (Server GC, InterceptorsNamespaces).
+    them up the way the packages do: the route generator as an analyzer and
+    the packages' build targets (Server GC, InterceptorsNamespaces, thread-pool
+    spin limit).
     The Rust listener needs ../../LiteAPI/runtimes/<rid>/native/ built first.
   -->
   <PropertyGroup>
@@ -22,5 +23,6 @@
   </ItemGroup>
 
   <Import Project="..\..\LiteAPI\build\LiteAPI.Core.targets" />
+  <Import Project="..\..\LiteAPI.Native\build\LiteAPI.Native.targets" />
 
 </Project>

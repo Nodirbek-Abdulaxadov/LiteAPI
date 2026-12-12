@@ -12,6 +12,7 @@ ways of writing an API, on the same six endpoints:
 | `liteapi-rust` | `LiteApiApp/` (`rust`) | LiteAPI on the Rust listener (`app.RunWithRust()`) |
 | `aspnet-minimal-rust` | `AspNetMinimal/` (`rust`) | the Minimal API app on the Rust listener (`LiteAPI.AspNetCore`, `UseLiteRust()`) |
 | `aspnet-controllers-rust` | `AspNetControllers/` (`rust`) | the controllers app on the Rust listener |
+| `aspnet-minimal-spin20` | `AspNetMinimal/` | Minimal API on Kestrel with the thread-pool spin limit LiteAPI.Native sets (20) |
 | `aspnet-minimal-inline` | `AspNetMinimal/` | Minimal API, Kestrel running handlers inline (`UnsafePreferInlineScheduling`, as TechEmpower) |
 | `aspnet-minimal-rust-inline` | `AspNetMinimal/` (`rust`) | Minimal API on the Rust listener, handlers inline (`RunHandlersInline`) |
 
@@ -132,3 +133,29 @@ not usable: bombardier's clock there moves in ~1 ms steps (Kestrel shows p50 = 0
 Sharded is the default on Windows only; on Linux it trades p99 for throughput (opt in with
 `LITEAPI_RUST_RUNTIME=sharded`).
 
+**ABI v5, 2.6 development build** — [`results/2026-12-12-linux-abi5.md`](results/2026-12-12-linux-abi5.md):
+Linux, same apps, average of the six endpoints, 3 rounds × 10 s. The Rust variants run with the
+thread-pool spin limit of 20 that the LiteAPI.Native package sets; Kestrel is shown with and without it.
+
+| App | Server | RPS | p50 (ms) | p99 (ms) |
+|---|---|---:|---:|---:|
+| Minimal API | Rust listener | **923,322** | **0.24** | **0.91** |
+| Minimal API | Kestrel | 739,035 | 0.31 | 1.20 |
+| Minimal API | Kestrel, spin limit 20 | 741,323 | 0.31 | 1.19 |
+| Controllers | Rust listener | **765,132** | **0.29** | **1.05** |
+| Controllers | Kestrel | 634,342 | 0.36 | 1.42 |
+| LiteAPI | Rust listener | 981,963 | 0.23 | 0.85 |
+
+
+**TLS and HTTP/2** (2026-12-12, Linux, `/json`, 256 connections, 8 s, two runs each; not in
+`bench.py` yet). Both servers run the Minimal API app with the same throwaway self-signed
+certificate (`BENCH_TLS=1`, `ASPNETCORE_URLS="http://127.0.0.1:5085;https://127.0.0.1:5086"`,
+add `rust` for the listener); bombardier with `-k` (and `--http2`).
+
+| | Kestrel | Rust listener |
+|---|---:|---:|
+| HTTP/1.1 | 762,599 / 782,808 (p99 1.13 / 1.16 ms) | **1,034,734 / 1,068,331** (0.82 / 0.80 ms) |
+| TLS + HTTP/1.1 | 563,196 / 634,355 (p99 1.62 / 1.51 ms) | **941,364 / 964,006** (0.88 / 0.86 ms) |
+| TLS + HTTP/2 | 168,146 / 171,322 (p99 3.85 / 3.73 ms; 5.4k / 5.9k client errors) | **186,250 / 191,626** (3.10 / 2.91 ms; none) |
+
+HTTP/2 numbers are bound by bombardier's Go `net/http` client on both sides.
