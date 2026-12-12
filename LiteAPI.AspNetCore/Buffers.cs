@@ -177,3 +177,106 @@ internal sealed class ResponseBodyStream(ResponseBodyWriter writer, RustRequest 
         return owner.StreamWriteDoneAsync(cancellationToken);
     }
 }
+
+/// <summary>
+/// Input that arrives while the app runs: a streamed request body, or the
+/// client's side of an upgraded connection. The listener writes into a pipe
+/// from its I/O thread (never more than its window: the pipe never pauses);
+/// the app reads it, and every byte it consumes goes back to the listener
+/// as credit.
+/// </summary>
+internal sealed class Inbound
+{
+    private readonly Pipe _pipe = new(new PipeOptions(
+        readerScheduler: PipeScheduler.ThreadPool,
+        writerScheduler: PipeScheduler.Inline,
+        pauseWriterThreshold: 0,
+        resumeWriterThreshold: 0,
+        useSynchronizationContext: false));
+
+    /// <summary>Inbound streams created (for tests).</summary>
+    internal static long Created;
+
+    public Inbound(RustRequest owner)
+    {
+        Interlocked.Increment(ref Created);
+        Reader = new CreditReader(_pipe.Reader, owner);
+        Stream = Reader.AsStream(leaveOpen: true);
+    }
+
+    public PipeReader Reader { get; }
+    public Stream Stream { get; }
+
+    /// <summary>From the I/O thread (under the request's lock).</summary>
+    public void Write(ReadOnlySpan<byte> data)
+    {
+        _pipe.Writer.Write(data);
+        // Never pauses (no threshold), so this completes at once.
+        _ = _pipe.Writer.FlushAsync();
+    }
+
+    public void Complete(Exception? error = null) => _pipe.Writer.Complete(error);
+
+    private sealed class CreditReader(PipeReader inner, RustRequest owner) : PipeReader
+    {
+        private ReadOnlySequence<byte> _last;
+
+        public override bool TryRead(out ReadResult result)
+        {
+            if (!inner.TryRead(out result)) return false;
+            _last = result.Buffer;
+            return true;
+        }
+
+        public override async ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default)
+        {
+            var result = await inner.ReadAsync(cancellationToken).ConfigureAwait(false);
+            _last = result.Buffer;
+            return result;
+        }
+
+        public override void AdvanceTo(SequencePosition consumed) => AdvanceTo(consumed, consumed);
+
+        public override void AdvanceTo(SequencePosition consumed, SequencePosition examined)
+        {
+            var taken = _last.Slice(0, consumed).Length;
+            _last = default;
+            inner.AdvanceTo(consumed, examined);
+            owner.GiveCredit(taken);
+        }
+
+        public override void CancelPendingRead() => inner.CancelPendingRead();
+        public override void Complete(Exception? exception = null) => inner.Complete(exception);
+    }
+}
+
+/// <summary>What <c>IHttpUpgradeFeature.UpgradeAsync</c> returns: reads the client, writes to it.</summary>
+internal sealed class UpgradedStream(RustRequest owner, Inbound input) : Stream
+{
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override int Read(byte[] buffer, int offset, int count) => input.Stream.Read(buffer, offset, count);
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        => input.Stream.ReadAsync(buffer, offset, count, cancellationToken);
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => input.Stream.ReadAsync(buffer, cancellationToken);
+
+    public override void Write(byte[] buffer, int offset, int count)
+        => owner.WriteUpgradedAsync(buffer.AsMemory(offset, count), default).AsTask().GetAwaiter().GetResult();
+
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        => owner.WriteUpgradedAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        => owner.WriteUpgradedAsync(buffer, cancellationToken);
+}

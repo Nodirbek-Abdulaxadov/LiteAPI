@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
 using LiteAPI.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -89,6 +91,51 @@ public sealed class ServerFixture : IAsyncLifetime
 
     private void Map(WebApplication app)
     {
+        app.UseWebSockets();
+
+        // Echoes every message back, until the client closes.
+        app.Map("/ws", async (HttpContext ctx) =>
+        {
+            if (!ctx.WebSockets.IsWebSocketRequest)
+            {
+                ctx.Response.StatusCode = 400;
+                return;
+            }
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            var buffer = new byte[64 * 1024];
+            var message = new MemoryStream();
+            while (true)
+            {
+                var r = await ws.ReceiveAsync(buffer, CancellationToken.None);
+                if (r.MessageType == WebSocketMessageType.Close)
+                {
+                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+                    return;
+                }
+                message.Write(buffer, 0, r.Count);
+                if (!r.EndOfMessage) continue;
+                await ws.SendAsync(message.ToArray(), r.MessageType, true, CancellationToken.None);
+                message.SetLength(0);
+            }
+        });
+
+        // Reads the whole body as a stream: its length and SHA-256.
+        app.MapPost("/upload", async (HttpRequest request) =>
+        {
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[16 * 1024];
+            long length = 0;
+            int n;
+            while ((n = await request.Body.ReadAsync(buffer)) > 0)
+            {
+                sha.AppendData(buffer, 0, n);
+                length += n;
+            }
+            return $"{length}:{Convert.ToHexString(sha.GetHashAndReset())}";
+        });
+
+        app.MapPost("/ignore-body", () => "ignored");
+
         app.MapGet("/text", () => "hello");
         app.MapGet("/json", () => new { name = "lite", n = 42 });
         app.MapPost("/echo", (Item item) => item with { Count = item.Count + 1 });

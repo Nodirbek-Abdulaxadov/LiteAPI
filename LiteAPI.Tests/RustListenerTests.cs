@@ -423,3 +423,90 @@ internal sealed class RawHttp : IDisposable
         _client.Dispose();
     }
 }
+
+/// <summary>
+/// A second listener next to the fixture's (several per process since ABI v5),
+/// with large bodies allowed: they stream into BodyStream instead of being
+/// buffered whole.
+/// </summary>
+[Collection("RustListener")]
+public class RustListenerStreamingBodyTests
+{
+    [RustListenerFact]
+    public async Task Large_and_chunked_bodies_stream_to_the_handler()
+    {
+        var port = RawHttp.FreePort();
+        var previous = Environment.GetEnvironmentVariable("LITEAPI_RUST_ADDR");
+        Environment.SetEnvironmentVariable("LITEAPI_RUST_ADDR", $"127.0.0.1:{port}");
+        var app = LiteWebApplication.CreateBuilder([]).Build();
+        app.Post("/hash", async (LiteRequest req) =>
+        {
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            var buffer = new byte[16 * 1024];
+            long length = 0;
+            int n;
+            while ((n = await req.BodyStream.ReadAsync(buffer)) > 0)
+            {
+                sha.AppendData(buffer, 0, n);
+                length += n;
+            }
+            return Response.Text($"{length}:{Convert.ToHexString(sha.GetHashAndReset())}");
+        });
+        var run = app.RunWithRustAsync(new LiteServerOptions
+        {
+            MaxRequestBodyBytes = 64L * 1024 * 1024,
+            MaxBufferedRequestBodyBytes = 64 * 1024,
+        });
+        try
+        {
+            await RawHttp.WaitForPortAsync(port, run);
+            using var client = new HttpClient();
+            var body = new byte[5 * 1024 * 1024 + 3];
+            new Random(7).NextBytes(body);
+            var expected = $"{body.Length}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body))}";
+
+            using var whole = await client.PostAsync($"http://127.0.0.1:{port}/hash", new ByteArrayContent(body));
+            Assert.Equal(expected, await whole.Content.ReadAsStringAsync());
+
+            using var chunked = new HttpRequestMessage(System.Net.Http.HttpMethod.Post, $"http://127.0.0.1:{port}/hash")
+            {
+                Content = new StreamContent(new NoLengthStream(body)),
+            };
+            using var chunkedResponse = await client.SendAsync(chunked);
+            Assert.Equal(expected, await chunkedResponse.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("LITEAPI_RUST_ADDR", previous);
+            app.StopAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+    }
+
+    /// <summary>A stream that hides its length, so HttpClient sends it chunked.</summary>
+    private sealed class NoLengthStream(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+    }
+}
+
+[Collection("RustListener")]
+public class RustListenerHttp2Tests(RustListenerFixture fixture) : IClassFixture<RustListenerFixture>
+{
+    [RustListenerFact]
+    public async Task Http2_prior_knowledge_reaches_the_same_pipeline()
+    {
+        using var client = new HttpClient
+        {
+            DefaultRequestVersion = System.Net.HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+        };
+        using var response = await client.GetAsync($"http://127.0.0.1:{fixture.Port}/ping");
+        Assert.Equal(System.Net.HttpVersion.Version20, response.Version);
+        Assert.Equal("pong", await response.Content.ReadAsStringAsync());
+        Assert.Equal("1", response.Headers.GetValues("X-Mw").Single());
+
+        using var json = await client.GetAsync($"http://127.0.0.1:{fixture.Port}/json");
+        Assert.Contains("\"seven\"", await json.Content.ReadAsStringAsync());
+    }
+}

@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks.Sources;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Abstractions;
+using LiteAPI.Native;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
@@ -18,7 +19,9 @@ namespace LiteAPI.AspNetCore;
 /// copied out of native memory up front. The response is buffered and sent in
 /// one <c>liteapi_complete</c>, or — when the app streams — sent with
 /// <c>liteapi_begin</c> / <c>liteapi_write</c> (with the listener's flow
-/// control) / <c>liteapi_end</c>.
+/// control) / <c>liteapi_end</c>. A large or chunked request body, and the
+/// client's side of an upgraded (WebSocket) connection, come in through
+/// <c>on_data</c> into an <see cref="Inbound"/> pipe.
 /// </summary>
 internal abstract class RustRequest :
     IFeatureCollection,
@@ -31,6 +34,8 @@ internal abstract class RustRequest :
     IHttpRequestIdentifierFeature,
     IHttpConnectionFeature,
     IHttpMaxRequestBodySizeFeature,
+    IHttpUpgradeFeature,
+    IHttpResponseTrailersFeature,
     IValueTaskSource<bool>
 {
     private static long s_traceIds;
@@ -49,6 +54,18 @@ internal abstract class RustRequest :
     private nint _handle;
     private ulong _requestId;
     private ulong _connectionId;
+    private uint _requestFlags;
+    // A streamed body or an upgraded connection's input; set under _sync.
+    private Inbound? _inbound;
+    private bool _upgraded;
+    private bool _http2;
+    private HeaderDictionary? _trailers;
+
+    // The previous request's strings, reused when the bytes match (the same
+    // Host, User-Agent, path... come again and again).
+    private readonly string?[] _lastHeaderValues = new string?[KnownHeaderNames.Count];
+    private string? _lastPath;
+    private string? _lastQuery;
 
     private IHeaderDictionary _requestHeadersRef;
     private Stream _requestStreamRef;
@@ -110,30 +127,53 @@ internal abstract class RustRequest :
 
     // ---- request in -------------------------------------------------------
 
-    public unsafe void Init(nint handle, Native.RequestView* view)
+    public unsafe void Init(nint handle, NativeMethods.RequestView* view)
     {
         _handle = handle;
         _connectionId = view->ConnectionId;
+        _requestFlags = view->Flags;
+        Scheme = (view->Flags & NativeMethods.RequestTls) != 0 ? "https" : "http";
         Method = InternMethod(view->Method.Span);
-        Protocol = (view->Flags & Native.RequestHttp10) != 0 ? "HTTP/1.0" : "HTTP/1.1";
+        _http2 = (view->Flags & NativeMethods.RequestHttp2) != 0;
+        Protocol = _http2 ? "HTTP/2" : (view->Flags & NativeMethods.RequestHttp10) != 0 ? "HTTP/1.0" : "HTTP/1.1";
 
         var target = view->Target.Span;
         var q = target.IndexOf((byte)'?');
-        Path = DecodePath(q < 0 ? target : target[..q]);
-        QueryString = q < 0 || q == target.Length - 1 ? "" : Encoding.UTF8.GetString(target[q..]);
+        var pathBytes = q < 0 ? target : target[..q];
+        Path = Reuse(ref _lastPath, pathBytes) ?? (_lastPath = DecodePath(pathBytes));
+        if (q < 0 || q == target.Length - 1)
+            QueryString = "";
+        else
+            QueryString = Reuse(ref _lastQuery, target[q..]) ?? (_lastQuery = Encoding.UTF8.GetString(target[q..]));
 
         for (nuint i = 0; i < view->HeaderCount; i++)
         {
             ref var h = ref view->Headers[i];
-            var name = KnownHeaderNames.Get(h.Name.Span);
-            var value = Encoding.Latin1.GetString(h.Value.Span);
+            var name = KnownHeaderNames.Get(h.Name.Span, out var known);
+            var bytes = h.Value.Span;
+            string value;
+            if (known >= 0)
+                value = Reuse(ref _lastHeaderValues[known], bytes) ?? (_lastHeaderValues[known] = Encoding.Latin1.GetString(bytes));
+            else
+                value = Encoding.Latin1.GetString(bytes);
             _requestHeaders[name] = _requestHeaders.TryGetValue(name, out var existing)
                 ? StringValues.Concat(existing, value)
                 : new StringValues(value);
         }
 
-        _requestBody.Load(view->Body.Span);
-        _requestStreamRef = view->Body.Len == 0 ? Stream.Null : _requestBody.Stream;
+        if ((view->Flags & NativeMethods.RequestBodyStream) != 0)
+        {
+            // The body follows through on_data (no callback can come before
+            // this returns to the listener).
+            _inbound = new Inbound(this);
+            _requestBody.Load(default);
+            _requestStreamRef = _inbound.Stream;
+        }
+        else
+        {
+            _requestBody.Load(view->Body.Span);
+            _requestStreamRef = view->Body.Len == 0 ? Stream.Null : _requestBody.Stream;
+        }
 
         _remoteIpLength = CopyAddress(view->RemoteIp.Span, _remoteIpText);
         _localIpLength = CopyAddress(view->LocalIp.Span, _localIpText);
@@ -143,6 +183,13 @@ internal abstract class RustRequest :
         // Last: from here an abort callback for this request id may act.
         Volatile.Write(ref _requestId, view->RequestId);
     }
+
+    /// <summary><paramref name="last"/> when it is spelled by <paramref name="bytes"/> (ASCII), else null.</summary>
+    private static string? Reuse(ref string? last, ReadOnlySpan<byte> bytes)
+        => last is { } s && s.Length == bytes.Length && Ascii.Equals(bytes, s) && !NeedsDecoding(bytes) ? s : null;
+
+    // A cached path is the decoded form; only reuse it when nothing needed decoding.
+    private static bool NeedsDecoding(ReadOnlySpan<byte> bytes) => bytes.IndexOf((byte)'%') >= 0;
 
     private static int CopyAddress(ReadOnlySpan<byte> text, byte[] into)
     {
@@ -194,6 +241,7 @@ internal abstract class RustRequest :
     /// <summary>No streaming and no callbacks left: the response can go out without awaiting anything.</summary>
     protected bool CanFinishSynchronously =>
         !_streaming
+        && _trailers is not { Count: > 0 }
         && (_hasStarted || _onStarting is null || _onStarting.Count == 0)
         && (_onCompleted is null || _onCompleted.Count == 0);
 
@@ -212,6 +260,9 @@ internal abstract class RustRequest :
                 error ??= ex;
             }
         }
+        // HTTP/2 trailers (gRPC) go out after the body: as a stream, not one complete.
+        if (!_streaming && error is null && _http2 && _trailers is { Count: > 0 } && !_abortRequested)
+            await BeginStreamingAsync().ConfigureAwait(false);
         if (_streaming)
             await EndStreamAsync(error).ConfigureAwait(false);
         else
@@ -246,12 +297,11 @@ internal abstract class RustRequest :
         if (_responseSent) return;
         _responseSent = true;
         _hasStarted = true;
-        var handle = _handle;
-        _handle = 0;
+        var handle = TakeHandle();
 
         if (_abortRequested)
         {
-            Native.liteapi_complete(handle, null, 0, null, 0, Native.CompleteAbort);
+            NativeMethods.liteapi_complete(handle, null, 0, null, 0, NativeMethods.CompleteAbort);
             return;
         }
         if (error is not null)
@@ -280,8 +330,8 @@ internal abstract class RustRequest :
         fixed (byte* h = _head.WrittenSpan)
         fixed (byte* b = body)
         {
-            Native.liteapi_complete(handle, h, (nuint)_head.WrittenCount, b, (nuint)body.Length,
-                close ? Native.CompleteClose : 0);
+            NativeMethods.liteapi_complete(handle, h, (nuint)_head.WrittenCount, b, (nuint)body.Length,
+                close ? NativeMethods.CompleteClose : 0);
         }
     }
 
@@ -321,7 +371,8 @@ internal abstract class RustRequest :
         return _responseHeadersRef.TryGetValue("Content-Type", out var type)
             && type.Count > 0
             && type[0] is { } t
-            && t.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase);
+            && (t.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase));
     }
 
     private async ValueTask<FlushResult> BeginStreamingAsync()
@@ -335,18 +386,23 @@ internal abstract class RustRequest :
             framing = BodyFraming.Raw;
             _declaredLength = declared;
         }
+        else if (_http2)
+        {
+            // HTTP/2 frames delimit the body: no length, no chunking, no close.
+            framing = BodyFraming.CloseDelimited;
+        }
         else if (Protocol == "HTTP/1.1")
         {
             framing = BodyFraming.Chunked;
-            flags |= Native.BeginChunked;
+            flags |= NativeMethods.BeginChunked;
         }
         else
         {
             framing = BodyFraming.CloseDelimited;
-            flags |= Native.CompleteClose;
+            flags |= NativeMethods.CompleteClose;
         }
         if (ResponseHead.Write(_head, StatusCode, ReasonPhrase, _responseHeadersRef, framing, 0))
-            flags |= Native.CompleteClose;
+            flags |= NativeMethods.CompleteClose;
 
         _streaming = true;
         var begun = await HandleWriteResultAsync(Begin(flags)).ConfigureAwait(false);
@@ -357,7 +413,7 @@ internal abstract class RustRequest :
     {
         _drain.Reset();
         fixed (byte* h = _head.WrittenSpan)
-            return Native.liteapi_begin(_handle, h, (nuint)_head.WrittenCount, flags);
+            return NativeMethods.liteapi_begin(_handle, h, (nuint)_head.WrittenCount, flags);
     }
 
     private ValueTask<FlushResult> WritePendingAsync()
@@ -381,16 +437,16 @@ internal abstract class RustRequest :
         _drain.Reset();
         var data = _responseBody.WrittenSpan;
         fixed (byte* p = data)
-            return Native.liteapi_write(_handle, p, (nuint)data.Length);
+            return NativeMethods.liteapi_write(_handle, p, (nuint)data.Length);
     }
 
     private ValueTask<FlushResult> HandleWriteResultAsync(int rc)
     {
         switch (rc)
         {
-            case Native.WriteWait:
+            case NativeMethods.WriteWait:
                 return WaitForDrainAsync();
-            case Native.ErrClosed:
+            case NativeMethods.ErrClosed:
                 MarkClientGone();
                 return new(new FlushResult(isCanceled: false, isCompleted: true));
             default:
@@ -414,18 +470,18 @@ internal abstract class RustRequest :
         if (error is not null || _abortRequested)
         {
             // The status line is gone already: an error can only cut the response off.
-            flags = Native.CompleteAbort;
+            flags = NativeMethods.CompleteAbort;
         }
         else if (!_clientGone)
         {
             try
             {
                 await WritePendingAsync().ConfigureAwait(false);
-                if (_declaredLength >= 0 && _streamedBytes != _declaredLength) flags = Native.CompleteAbort;
+                if (_declaredLength >= 0 && _streamedBytes != _declaredLength) flags = NativeMethods.CompleteAbort;
             }
             catch
             {
-                flags = Native.CompleteAbort;
+                flags = NativeMethods.CompleteAbort;
             }
         }
         End(flags);
@@ -433,10 +489,64 @@ internal abstract class RustRequest :
 
     private unsafe void End(uint flags)
     {
-        var handle = _handle;
-        _handle = 0;
+        var handle = TakeHandle();
         _responseSent = true;
-        Native.liteapi_end(handle, flags);
+        if (_trailers is { Count: > 0 } trailers && (flags & NativeMethods.CompleteAbort) == 0)
+        {
+            var text = new StringBuilder();
+            foreach (var (name, values) in trailers)
+                foreach (var value in values)
+                    text.Append(name).Append(": ").Append(value).Append("\r\n");
+            var bytes = Encoding.Latin1.GetBytes(text.ToString());
+            fixed (byte* t = bytes)
+                NativeMethods.liteapi_end_trailers(handle, t, (nuint)bytes.Length, flags);
+            return;
+        }
+        NativeMethods.liteapi_end(handle, flags);
+    }
+
+    /// <summary>
+    /// The handle stops being valid at complete/end; with an inbound stream the
+    /// reader may give credit back (<see cref="GiveCredit"/>) from another
+    /// thread, so the handle is taken under the lock.
+    /// </summary>
+    private nint TakeHandle()
+    {
+        if (_inbound is null)
+        {
+            var handle = _handle;
+            _handle = 0;
+            return handle;
+        }
+        lock (_sync)
+        {
+            var handle = _handle;
+            _handle = 0;
+            return handle;
+        }
+    }
+
+    /// <summary>The app took <paramref name="bytes"/> of inbound data: the listener may send that much more.</summary>
+    internal unsafe void GiveCredit(long bytes)
+    {
+        lock (_sync)
+        {
+            if (_handle != 0 && bytes > 0) NativeMethods.liteapi_consume(_handle, (nuint)bytes);
+        }
+    }
+
+    /// <summary>From an I/O thread: inbound bytes (or their end) for <paramref name="requestId"/>.</summary>
+    internal void OnData(ulong requestId, ReadOnlySpan<byte> data, uint flags)
+    {
+        lock (_sync)
+        {
+            if (requestId == 0 || Volatile.Read(ref _requestId) != requestId || _inbound is not { } inbound) return;
+            if (!data.IsEmpty) inbound.Write(data);
+            if ((flags & NativeMethods.DataError) != 0)
+                inbound.Complete(new IOException("The request stream broke off: the client went away, or the body was malformed or over the size limit."));
+            else if ((flags & NativeMethods.DataEnd) != 0)
+                inbound.Complete();
+        }
     }
 
     internal void OnDrained() => _drain.SetResult(true);
@@ -501,6 +611,7 @@ internal abstract class RustRequest :
         lock (_sync)
         {
             Volatile.Write(ref _requestId, 0);
+            _inbound = null;
             _aborted = false;
             if (_abortCts is not null && !_abortCts.TryReset())
             {
@@ -518,6 +629,14 @@ internal abstract class RustRequest :
         _requestHeadersRef = _requestHeaders;
         _responseHeadersRef = _responseHeaders;
         _requestBody.Clear();
+        _requestFlags = 0;
+        _upgraded = false;
+        _http2 = false;
+        if (_trailers is not null)
+        {
+            _trailers.IsReadOnly = false;
+            _trailers.Clear();
+        }
         _responseBody.Reset();
         _requestStreamRef = Stream.Null;
         _responseStreamRef = _responseStream;
@@ -596,6 +715,7 @@ internal abstract class RustRequest :
         typeof(IHttpRequestFeature), typeof(IHttpResponseFeature), typeof(IHttpResponseBodyFeature),
         typeof(IHttpRequestBodyDetectionFeature), typeof(IRequestBodyPipeFeature), typeof(IHttpRequestLifetimeFeature),
         typeof(IHttpRequestIdentifierFeature), typeof(IHttpConnectionFeature), typeof(IHttpMaxRequestBodySizeFeature),
+        typeof(IHttpUpgradeFeature), typeof(IHttpResponseTrailersFeature),
     ];
 
     private static bool IsOwnFeature(Type key)
@@ -633,12 +753,66 @@ internal abstract class RustRequest :
 
     // ---- IHttpRequestBodyDetectionFeature / IRequestBodyPipeFeature -------
 
-    public bool CanHaveBody => _requestBody.Length > 0;
+    public bool CanHaveBody => (_inbound is not null && !_upgraded) || _requestBody.Length > 0;
 
     public PipeReader Reader =>
-        ReferenceEquals(_requestStreamRef, _requestBody.Stream) || ReferenceEquals(_requestStreamRef, Stream.Null)
-            ? _requestBody.Reader
-            : _replacedBodyReader ??= PipeReader.Create(_requestStreamRef);
+        _inbound is { } inbound && ReferenceEquals(_requestStreamRef, inbound.Stream) ? inbound.Reader
+        : ReferenceEquals(_requestStreamRef, _requestBody.Stream) || ReferenceEquals(_requestStreamRef, Stream.Null) ? _requestBody.Reader
+        : _replacedBodyReader ??= PipeReader.Create(_requestStreamRef);
+
+    // ---- IHttpResponseTrailersFeature (HTTP/2, gRPC) ----------------------
+
+    /// <summary>Writable on HTTP/2 only (as with Kestrel); sent after the body.</summary>
+    public IHeaderDictionary Trailers
+    {
+        get
+        {
+            _trailers ??= new HeaderDictionary();
+            _trailers.IsReadOnly = !_http2;
+            return _trailers;
+        }
+        set => throw new NotSupportedException("Set trailer fields on the existing Trailers dictionary.");
+    }
+
+    // ---- IHttpUpgradeFeature (WebSockets) ---------------------------------
+
+    public bool IsUpgradableRequest => (_requestFlags & NativeMethods.RequestUpgrade) != 0 && !_hasStarted;
+
+    public async Task<Stream> UpgradeAsync()
+    {
+        if ((_requestFlags & NativeMethods.RequestUpgrade) == 0)
+            throw new InvalidOperationException("This request cannot be upgraded: it has no 'Connection: upgrade' and 'Upgrade' headers.");
+        if (_hasStarted || _responseSent)
+            throw new InvalidOperationException("The response has already started.");
+
+        StatusCode = StatusCodes.Status101SwitchingProtocols;
+        ReasonPhrase = null;
+        await FireOnStartingAsync().ConfigureAwait(false);
+        ResponseHead.Write(_head, StatusCode, null, _responseHeadersRef, BodyFraming.Upgrade, 0);
+
+        // Before liteapi_begin: the client's bytes may follow at once.
+        Inbound inbound;
+        lock (_sync)
+        {
+            inbound = _inbound = new Inbound(this);
+        }
+        _upgraded = true;
+        _streaming = true;
+        await HandleWriteResultAsync(Begin(NativeMethods.BeginUpgrade)).ConfigureAwait(false);
+        return new UpgradedStream(this, inbound);
+    }
+
+    /// <summary>A write on an upgraded connection: sent at once, with the listener's flow control.</summary>
+    internal ValueTask WriteUpgradedAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+    {
+        if (_clientGone || _responseSent || _abortRequested)
+            return ValueTask.FromException(new IOException("The connection is closed."));
+        _responseBody.Write(data.Span);
+        var flush = WritePendingAsync();
+        return flush.IsCompletedSuccessfully ? default : AwaitFlush(flush);
+
+        static async ValueTask AwaitFlush(ValueTask<FlushResult> flush) => await flush.ConfigureAwait(false);
+    }
 
     // ---- IHttpMaxRequestBodySizeFeature -----------------------------------
 

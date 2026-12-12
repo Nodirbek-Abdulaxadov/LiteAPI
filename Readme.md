@@ -48,7 +48,8 @@ than on Kestrel:
 builder.WebHost.UseLiteRust();
 ```
 
-Plain HTTP/1.1 only (no TLS, HTTP/2, WebSockets). See [`LiteAPI.AspNetCore`](LiteAPI.AspNetCore/README.md).
+TLS (`https://` addresses), HTTP/2 (ALPN and h2c, with trailers), WebSockets and streamed request
+bodies work. See [`LiteAPI.AspNetCore`](LiteAPI.AspNetCore/README.md).
 
 **Windows** (same machine, Windows 11): about on par with Kestrel — Minimal API 752k vs 798k RPS
 (−6%), controllers 704k vs 735k (−4%); with handlers run inline on both servers 876k vs 743k (+18%)
@@ -95,15 +96,17 @@ handlers. Use `LiteRequest` in handlers, not `HttpListenerRequest` (managed host
 
 | Rust listener setting | Default |
 |---|---|
-| `LITEAPI_RUST_ADDR` | `127.0.0.1:6080` |
+| `LITEAPI_RUST_ADDR` (several: comma-separated) | `127.0.0.1:6080` |
 | `LITEAPI_RUST_WORKER_THREADS` | half the logical cores |
 | `LiteServerOptions.MaxConcurrentRequests` | `0` (no limit) |
 | `LiteServerOptions.MaxRequestBodyBytes` | 10 MiB |
 
 Also: `LITEAPI_RUST_MAX_HEADER_BYTES` (64 KiB), `LITEAPI_RUST_READ_TIMEOUT_SECS` /
 `LITEAPI_RUST_IDLE_TIMEOUT_SECS` (30 s / 15 s), `LiteServerOptions.RunHandlersInline`.
-The package turns on Server GC and the route generator; opt out with `<ServerGarbageCollection>`
-or `<LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes>`.
+The packages turn on Server GC, the route generator and a thread-pool spin limit of 20 (the listener
+feeds the pool from its own threads; idle workers spinning at the default limit waste CPU); opt out
+with `<ServerGarbageCollection>`, `<LiteApiGeneratedRoutes>false</LiteApiGeneratedRoutes>` or
+`<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>`.
 
 ## Building from source
 

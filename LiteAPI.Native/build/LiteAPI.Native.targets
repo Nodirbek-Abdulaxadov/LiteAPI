@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    Thread-pool spinning. Requests reach the .NET thread pool from the Rust
+    listener's I/O threads, one small work item each; with the runtime's spin
+    limit (70) idle workers spin and yield the CPU between items, which on a
+    busy machine costs more than it saves. 20 measured best for LiteAPI's
+    listener (Linux, 20 cores, Minimal API on UseLiteRust): about +12%
+    requests per second and a lower p99 at 256 connections, +7–18% at 64,
+    unchanged at 8. Written into the app's runtimeconfig.json. Set
+    <LiteApiThreadPoolSpinLimit> to another number, or to false to keep the
+    runtime's default. DOTNET_ThreadPool_UnfairSemaphoreSpinLimit still wins.
+  -->
+  <PropertyGroup Condition="'$(LiteApiThreadPoolSpinLimit)' == ''">
+    <LiteApiThreadPoolSpinLimit>20</LiteApiThreadPoolSpinLimit>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(LiteApiThreadPoolSpinLimit)' != 'false' and '$(OutputType)' == 'Exe'">
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.UnfairSemaphoreSpinLimit" Value="$(LiteApiThreadPoolSpinLimit)" />
+  </ItemGroup>
+</Project>

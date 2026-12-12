@@ -39,5 +39,6 @@ jobs:
 
       - name: Pack
         run: |
+          dotnet pack "./LiteAPI.Native/LiteAPI.Native.csproj" --configuration Release --no-build
           dotnet pack "./LiteAPI/LiteAPI.csproj" --configuration Release --no-build
           dotnet pack "./LiteAPI.AspNetCore/LiteAPI.AspNetCore.csproj" --configuration Release --no-build

@@ -151,6 +151,19 @@ public sealed unsafe class LiteRequest
     /// The Rust host is about to hand the request memory back: anything not
     /// read by now cannot be read afterwards.
     /// </summary>
+    /// <summary>
+    /// Reads everything lazy out of the native view now, then detaches: for a
+    /// request whose body streams, the view is valid only while it is handed over.
+    /// </summary>
+    internal void MaterializeAndDetach()
+    {
+        _ = Headers;
+        _ = Query;
+        _ = ContentType;
+        _ = RemoteIp;
+        DetachNative();
+    }
+
     internal void DetachNative()
     {
         if (_view is null) return;

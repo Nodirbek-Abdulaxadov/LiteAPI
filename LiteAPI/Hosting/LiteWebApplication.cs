@@ -341,7 +341,8 @@ public class LiteWebApplication(
     /// Serves through the embedded Rust listener until <paramref name="cancellationToken"/>
     /// fires, <see cref="StopAsync"/> is called or Ctrl+C is pressed; then
     /// stops accepting and lets in-flight requests finish for up to 10 seconds.
-    /// The bind address comes from <c>LITEAPI_RUST_ADDR</c> (default <c>127.0.0.1:6080</c>).
+    /// The bind address comes from <c>LITEAPI_RUST_ADDR</c> (default <c>127.0.0.1:6080</c>;
+    /// several, comma-separated, are bound together).
     /// </summary>
     public async Task RunWithRustAsync(LiteServerOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -350,7 +351,7 @@ public class LiteWebApplication(
             throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentRequests), "Must be >= 0 (0 = unlimited).");
 
         Console.WriteLine("Running LiteAPI using embedded Rust TCP listener...");
-        RustBridge.Start(this, options);
+        var bridge = RustBridge.Start(this, options);
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdownCts.Token);
         ConsoleCancelEventHandler onCancel = (_, e) =>
@@ -372,7 +373,7 @@ public class LiteWebApplication(
         finally
         {
             Console.CancelKeyPress -= onCancel;
-            await Task.Run(() => RustBridge.Stop(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+            await Task.Run(() => bridge.Stop(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using LiteAPI.Native;
 using Microsoft.Extensions.Options;
 
 namespace LiteAPI.AspNetCore;
@@ -66,15 +68,41 @@ public sealed class LiteRustServerOptions
 
     /// <summary>Buffered bytes past which a response streams. Default 64 KiB.</summary>
     public int ResponseBufferSize { get; set; } = 64 * 1024;
+
+    /// <summary>
+    /// Request bodies up to this size are read in full before the app runs (the fastest path);
+    /// larger ones, and chunked ones, stream to the app as it reads them, with backpressure.
+    /// Default 256 KiB.
+    /// </summary>
+    public long MaxBufferedRequestBodySize { get; set; } = 256 * 1024;
+
+    /// <summary>
+    /// The certificate for <c>https://</c> addresses (TLS 1.2/1.3 in the listener, rustls). Its key
+    /// must be exportable: <c>X509Certificate2.CreateFromPemFile(cert, key)</c>, or a PFX loaded with
+    /// <c>X509KeyStorageFlags.Exportable</c>.
+    /// </summary>
+    public X509Certificate2? ServerCertificate { get; set; }
+
+    /// <summary>Intermediate certificates sent after <see cref="ServerCertificate"/>.</summary>
+    public X509Certificate2Collection? ServerCertificateChain { get; set; }
+
+    /// <summary>
+    /// HTTP/2: over TLS when the client offers <c>h2</c> (ALPN), and in cleartext when a connection
+    /// opens with the HTTP/2 preface (h2c, as gRPC clients do). Default: true.
+    /// </summary>
+    public bool EnableHttp2 { get; set; } = true;
 }
 
-/// <summary>An ASP.NET Core <see cref="IServer"/> on LiteAPI's Rust listener (liteapi_rust, ABI v4). One per process.</summary>
+/// <summary>
+/// An ASP.NET Core <see cref="IServer"/> on LiteAPI's Rust listener (liteapi_rust, ABI v5).
+/// Binds every address of the host (port 0 picks a free one; the bound ones are reported back).
+/// </summary>
 public sealed unsafe class LiteRustServer : IServer
 {
-    private static int s_running;
     private readonly ServerAddressesFeature _addresses = new();
     private readonly LiteRustServerOptions _options;
-    private bool _started;
+    private nint _server;
+    private int _state; // 0 new, 1 started, 2 stopped
 
     /// <summary>Created by the host; see <see cref="LiteRustWebHostBuilderExtensions.UseLiteRust"/>.</summary>
     public LiteRustServer(IOptions<LiteRustServerOptions> options)
@@ -90,90 +118,109 @@ public sealed unsafe class LiteRustServer : IServer
     public Task StartAsync<TContext>(IHttpApplication<TContext> application, CancellationToken cancellationToken)
         where TContext : notnull
     {
-        if (Interlocked.Exchange(ref s_running, 1) != 0)
-            throw new InvalidOperationException("The LiteAPI Rust listener is already running in this process.");
-        try
+        if (Interlocked.CompareExchange(ref _state, 1, 0) != 0)
+            throw new InvalidOperationException("This server was started already.");
+
+        var abi = NativeMethods.LoadedAbiVersion();
+        if (abi != NativeMethods.AbiVersion)
         {
-            uint abi;
-            try
+            _state = 0;
+            throw new InvalidOperationException(
+                $"The liteapi_rust native library speaks ABI v{abi}, LiteAPI.AspNetCore needs v{NativeMethods.AbiVersion}: they come from different builds.");
+        }
+
+        // The dispatcher stays reachable from native callbacks for the life of
+        // the process: a request still out after a timed-out drain may call back.
+        var dispatcher = new Dispatcher<TContext>(application, _options);
+        var context = GCHandle.ToIntPtr(GCHandle.Alloc(dispatcher));
+        var addresses = ResolveAddresses().ToList();
+        var addr = string.Join(",", addresses);
+        var addrBytes = Encoding.UTF8.GetBytes(addr);
+        byte[]? certPem = null, keyPem = null;
+        if (addresses.Any(a => a.StartsWith("https://", StringComparison.Ordinal)))
+        {
+            if (_options.ServerCertificate is null)
             {
-                abi = Native.liteapi_abi_version();
-            }
-            catch (EntryPointNotFoundException)
-            {
-                abi = 0;
-            }
-            if (abi != Native.AbiVersion)
+                _state = 0;
                 throw new InvalidOperationException(
-                    $"The liteapi_rust native library speaks ABI v{abi}, LiteAPI.AspNetCore needs v{Native.AbiVersion}: they come from different builds.");
-
-            Dispatcher.Current = new Dispatcher<TContext>(application, _options);
-            var addr = ResolveAddress();
-            var addrBytes = Encoding.UTF8.GetBytes(addr);
-            int rc;
-            fixed (byte* p = addrBytes)
-            {
-                var config = new Native.ListenerConfig
-                {
-                    Size = (uint)sizeof(Native.ListenerConfig),
-                    AbiVersion = Native.AbiVersion,
-                    Addr = new Native.Slice { Ptr = p, Len = (nuint)addrBytes.Length },
-                    WorkerThreads = (uint)Math.Max(0, _options.WorkerThreads),
-                    MaxConcurrent = (uint)Math.Max(0, _options.MaxConcurrentRequests),
-                    MaxBodyBytes = _options.MaxRequestBodySize is long max && max > 0 ? (ulong)max : 0,
-                    MaxHeaderBytes = (uint)Math.Max(0, _options.MaxRequestHeadersTotalSize),
-                    ReadTimeoutMs = Milliseconds(_options.RequestTimeout),
-                    IdleTimeoutMs = Milliseconds(_options.KeepAliveTimeout),
-                    OnAbort = &Dispatcher.OnAbort,
-                    OnDrain = &Dispatcher.OnDrain,
-                };
-                rc = Native.liteapi_start(&config, &Dispatcher.OnRequest);
+                    "An https:// address needs LiteRustServerOptions.ServerCertificate (e.g. X509Certificate2.CreateFromPemFile(cert, key)).");
             }
-            if (rc != 0)
-                throw new InvalidOperationException($"The LiteAPI Rust listener did not start on {addr}: {Native.DescribeError(rc)}.");
-
-            _started = true;
-            _addresses.Addresses.Clear();
-            _addresses.Addresses.Add("http://" + addr);
-            return Task.CompletedTask;
+            (certPem, keyPem) = TlsPem.Export(_options.ServerCertificate, _options.ServerCertificateChain);
         }
-        catch
+        int rc;
+        nint server;
+        fixed (byte* p = addrBytes)
+        fixed (byte* cert = certPem)
+        fixed (byte* key = keyPem)
         {
-            Dispatcher.Current = null;
-            Volatile.Write(ref s_running, 0);
-            throw;
+            var config = new NativeMethods.ListenerConfig
+            {
+                Size = (uint)sizeof(NativeMethods.ListenerConfig),
+                AbiVersion = NativeMethods.AbiVersion,
+                Addr = new NativeMethods.Slice { Ptr = p, Len = (nuint)addrBytes.Length },
+                WorkerThreads = (uint)Math.Max(0, _options.WorkerThreads),
+                MaxConcurrent = (uint)Math.Max(0, _options.MaxConcurrentRequests),
+                MaxBodyBytes = _options.MaxRequestBodySize is long max && max > 0 ? (ulong)max : 0,
+                MaxHeaderBytes = (uint)Math.Max(0, _options.MaxRequestHeadersTotalSize),
+                ReadTimeoutMs = Milliseconds(_options.RequestTimeout),
+                IdleTimeoutMs = Milliseconds(_options.KeepAliveTimeout),
+                // The host logs "Now listening on" from the addresses feature.
+                Flags = NativeMethods.ConfigQuiet | (_options.EnableHttp2 ? 0 : NativeMethods.ConfigHttp1Only),
+                BodyStreamThreshold = (ulong)Math.Max(1, _options.MaxBufferedRequestBodySize),
+                Context = (nuint)context,
+                OnRequest = &Dispatcher.OnRequest,
+                OnAbort = &Dispatcher.OnAbort,
+                OnDrain = &Dispatcher.OnDrain,
+                OnData = &Dispatcher.OnData,
+                TlsCertPem = new NativeMethods.Slice { Ptr = cert, Len = (nuint)(certPem?.Length ?? 0) },
+                TlsKeyPem = new NativeMethods.Slice { Ptr = key, Len = (nuint)(keyPem?.Length ?? 0) },
+            };
+            rc = NativeMethods.liteapi_start(&config, &server);
         }
+        if (rc != 0)
+        {
+            _state = 0;
+            throw new InvalidOperationException($"LiteAPI's Rust listener did not start on {addr}: {NativeMethods.DescribeError(rc)}.");
+        }
+
+        _server = server;
+        _addresses.Addresses.Clear();
+        foreach (var bound in NativeMethods.ServerAddresses(server))
+            _addresses.Addresses.Add(bound.StartsWith("https://", StringComparison.Ordinal) ? bound : "http://" + bound);
+        return Task.CompletedTask;
     }
 
     private static uint Milliseconds(TimeSpan? value)
         => value is { } t && t > TimeSpan.Zero ? (uint)Math.Min(t.TotalMilliseconds, uint.MaxValue) : 0;
 
-    private string ResolveAddress()
+    /// <summary>The host's addresses as <c>ip:port</c> (<c>https://ip:port</c> for TLS); <c>http://localhost:5000</c> when it has none.</summary>
+    private IEnumerable<string> ResolveAddresses()
     {
-        var url = _addresses.Addresses.FirstOrDefault() ?? "http://localhost:5000";
-        var binding = BindingAddress.Parse(url);
-        if (!string.Equals(binding.Scheme, "http", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"LiteAPI's Rust listener serves plain HTTP only; '{url}' needs a TLS-terminating proxy in front.");
-        var host = binding.Host switch
+        var urls = _addresses.Addresses.Count > 0 ? _addresses.Addresses.ToArray() : ["http://localhost:5000"];
+        foreach (var url in urls)
         {
-            "localhost" => "127.0.0.1",
-            "*" or "+" or "" => "0.0.0.0",
-            var h => h.Trim('[', ']'),
-        };
-        return host.Contains(':') ? $"[{host}]:{binding.Port}" : $"{host}:{binding.Port}";
+            var binding = BindingAddress.Parse(url);
+            var https = string.Equals(binding.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+            if (!https && !string.Equals(binding.Scheme, "http", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"LiteAPI's Rust listener serves http:// and https:// addresses, not '{url}'.");
+            var host = binding.Host switch
+            {
+                "localhost" => "127.0.0.1",
+                "*" or "+" or "" => "0.0.0.0",
+                var h => h.Trim('[', ']'),
+            };
+            var hostPort = host.Contains(':') ? $"[{host}]:{binding.Port}" : $"{host}:{binding.Port}";
+            yield return https ? "https://" + hostPort : hostPort;
+        }
     }
 
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        if (!_started) return Task.CompletedTask;
-        _started = false;
+        if (Interlocked.CompareExchange(ref _state, 2, 1) != 1) return Task.CompletedTask;
+        var server = _server;
         // liteapi_stop blocks while it drains; keep it off the caller's thread.
-        return Task.Run(() =>
-        {
-            Native.liteapi_stop(10_000);
-            Volatile.Write(ref s_running, 0);
-        }, CancellationToken.None);
+        return Task.Run(() => NativeMethods.liteapi_stop(server, 10_000), CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -182,17 +229,15 @@ public sealed unsafe class LiteRustServer : IServer
 
 internal abstract unsafe class Dispatcher
 {
-    internal static Dispatcher? Current;
-
     /// <summary>Copies the request out of native memory and runs or queues it. Throws only before that.</summary>
-    internal abstract nuint Dispatch(nint handle, Native.RequestView* view);
+    internal abstract nuint Dispatch(nint handle, NativeMethods.RequestView* view);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    internal static nuint OnRequest(nint handle, Native.RequestView* view)
+    internal static nuint OnRequest(nuint context, nint handle, NativeMethods.RequestView* view)
     {
         try
         {
-            return Current!.Dispatch(handle, view);
+            return ((Dispatcher)GCHandle.FromIntPtr((nint)context).Target!).Dispatch(handle, view);
         }
         catch
         {
@@ -214,6 +259,13 @@ internal abstract unsafe class Dispatcher
         try { RequestSlots.Get(context)?.OnDrained(); }
         catch { }
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    internal static void OnData(nuint context, ulong requestId, byte* data, nuint length, uint flags)
+    {
+        try { RequestSlots.Get(context)?.OnData(requestId, new ReadOnlySpan<byte>(data, checked((int)length)), flags); }
+        catch { }
+    }
 }
 
 internal sealed unsafe class Dispatcher<TContext>(IHttpApplication<TContext> app, LiteRustServerOptions options) : Dispatcher
@@ -223,7 +275,7 @@ internal sealed unsafe class Dispatcher<TContext>(IHttpApplication<TContext> app
     private readonly System.Collections.Concurrent.ConcurrentQueue<RustRequest<TContext>> _pool = new();
     private int _pooled;
 
-    internal override nuint Dispatch(nint handle, Native.RequestView* view)
+    internal override nuint Dispatch(nint handle, NativeMethods.RequestView* view)
     {
         if (_pool.TryDequeue(out var request))
             Interlocked.Decrement(ref _pooled);

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Text;
 using System.Text;
+using LiteAPI.Native;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
@@ -19,6 +20,8 @@ internal enum BodyFraming
     Raw,
     /// <summary>Streamed to HTTP/1.0: the end of the body is the end of the connection.</summary>
     CloseDelimited,
+    /// <summary>A <c>101</c>: no body framing; <c>Connection</c> / <c>Upgrade</c> go out as the app set them.</summary>
+    Upgrade,
 }
 
 internal static unsafe class ResponseHead
@@ -46,15 +49,16 @@ internal static unsafe class ResponseHead
 
         var close = false;
         var keepLength = framing is BodyFraming.Raw or BodyFraming.Head;
+        var keepConnection = framing is BodyFraming.Upgrade;
         if (headers is HeaderDictionary dictionary)
         {
             foreach (var header in dictionary)
-                WriteHeader(head, header.Key, header.Value, keepLength, ref close);
+                WriteHeader(head, header.Key, header.Value, keepLength, keepConnection, ref close);
         }
         else
         {
             foreach (var header in headers)
-                WriteHeader(head, header.Key, header.Value, keepLength, ref close);
+                WriteHeader(head, header.Key, header.Value, keepLength, keepConnection, ref close);
         }
 
         var bodyless = status < 200 || status == 204 || status == 304;
@@ -75,7 +79,8 @@ internal static unsafe class ResponseHead
         return close;
     }
 
-    private static void WriteHeader(ArrayBufferWriter<byte> head, string name, StringValues values, bool keepLength, ref bool close)
+    private static void WriteHeader(ArrayBufferWriter<byte> head, string name, StringValues values, bool keepLength,
+        bool keepConnection, ref bool close)
     {
         if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
         {
@@ -85,7 +90,7 @@ internal static unsafe class ResponseHead
         {
             return;
         }
-        else if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
+        else if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase) && !keepConnection)
         {
             // The listener writes Connection itself, from this flag and the request.
             close |= values.ToString().Contains("close", StringComparison.OrdinalIgnoreCase);
@@ -132,7 +137,7 @@ internal static unsafe class ResponseHead
         if (handle == 0) return;
         fixed (byte* h = s_fallback500)
         {
-            Native.liteapi_complete(handle, h, (nuint)s_fallback500.Length, null, 0, Native.CompleteClose);
+            NativeMethods.liteapi_complete(handle, h, (nuint)s_fallback500.Length, null, 0, NativeMethods.CompleteClose);
         }
     }
 }
@@ -147,11 +152,21 @@ internal static class KnownHeaderNames
         "Upgrade", "Pragma", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest",
     }.Select(n => (Encoding.ASCII.GetBytes(n), n)).ToArray();
 
-    /// <summary>The header's name, as a shared string when it is a common one.</summary>
-    public static string Get(ReadOnlySpan<byte> name)
+    public static int Count => s_known.Length;
+
+    /// <summary>The header's name, as a shared string when it is a common one (<paramref name="index"/> ≥ 0).</summary>
+    public static string Get(ReadOnlySpan<byte> name, out int index)
     {
-        foreach (var (bytes, known) in s_known)
-            if (bytes.Length == name.Length && Ascii.EqualsIgnoreCase(name, bytes)) return known;
+        for (var i = 0; i < s_known.Length; i++)
+        {
+            var (bytes, known) = s_known[i];
+            if (bytes.Length == name.Length && Ascii.EqualsIgnoreCase(name, bytes))
+            {
+                index = i;
+                return known;
+            }
+        }
+        index = -1;
         return Encoding.ASCII.GetString(name);
     }
 }

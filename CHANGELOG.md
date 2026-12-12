@@ -1,5 +1,39 @@
 # Changelog
 
+## [Unreleased]
+
+### Added — TLS and HTTP/2 in the Rust listener
+
+- **TLS** (rustls, TLS 1.2/1.3): `https://` addresses next to `http://` ones; the certificate comes from .NET (`LiteRustServerOptions.ServerCertificate` / `LiteServerOptions.ServerCertificate`, plus an optional chain; the key must be exportable — `X509Certificate2.CreateFromPemFile` works). `Request.IsHttps` / `Scheme` are set.
+- **HTTP/2** (the `h2` crate): over TLS when ALPN picks `h2`, and in cleartext with prior knowledge (h2c, as gRPC clients use it). Streams multiplex on one connection, responses stream under HTTP/2 flow control, request bodies stream with the same credit as HTTP/1.1, a client's RST_STREAM cancels `RequestAborted`, and response **trailers** go out (`IHttpResponseTrailersFeature`; also in chunked HTTP/1.1 bodies at the ABI level). `application/grpc` responses stream. `EnableHttp2 = false` turns it off. LiteAPI.Core serves HTTP/2 requests through the same pipeline.
+- Measured (Linux, Minimal API `/json`, 256 connections, one machine): TLS + HTTP/1.1 941–964k RPS vs Kestrel's 563–634k (+50–67%), p99 0.87 vs 1.57 ms; TLS + HTTP/2 186–192k vs 168–171k (+11%; both bound by bombardier's Go HTTP/2 client, which also got 5–6k errors from Kestrel and none here); plain HTTP/1.1 1.03–1.07M vs 763–783k.
+- The native library grows from 0.55 to 2 MB (rustls, ring, h2).
+
+### Added — LiteAPI.Core
+
+- Request bodies over `LiteServerOptions.MaxBufferedRequestBodyBytes` (256 KiB) and chunked ones stream into `LiteRequest.BodyStream` with backpressure instead of being buffered whole (the request's headers and query are read out of the native view up front then).
+
+### Added — `LiteAPI.Native` package
+
+- The Rust listener's binaries (win/linux/osx × x64/arm64) and its interop now live in one package that LiteAPI.Core and LiteAPI.AspNetCore both depend on. One copy of the native library per app (referencing both packages no longer puts two `liteapi_rust` files in the publish output), one C# definition of the ABI structs instead of two.
+- Its build targets write a thread-pool spin limit of 20 into the app's runtimeconfig (`<LiteApiThreadPoolSpinLimit>false</LiteApiThreadPoolSpinLimit>` keeps the runtime's 70). The listener hands the pool one small work item per request from its own threads, and with the default limit idle workers spun and yielded the CPU between them — 1.4 involuntary context switches per request against Kestrel's 0.2. Minimal API on the listener at 256 connections: +12–15% RPS and p99 1.0 → 0.85 ms; at 64 connections +7–18%; at 8 unchanged. Kestrel itself did not gain from it at saturation.
+
+### Changed — native ABI v5
+
+- **Server handles:** `liteapi_start(cfg, &server)` / `liteapi_stop(server, ..)`; any number of listeners per process. `on_request(context, handle, view)` gets the config's context back.
+- **Several addresses and free ports:** `cfg.addr` takes a comma-separated list; port 0 picks a free port; `liteapi_server_addresses` reports what was bound.
+- **Streamed request bodies:** with `on_data` set, bodies over `body_stream_threshold` (256 KiB) and chunked ones are not buffered: the request goes out at once and the body follows through `on_data`, flow-controlled by `liteapi_consume` credit (256 KiB window).
+- **Upgrades (WebSockets):** `REQ_FLAG_UPGRADE` requests can be answered with `liteapi_begin(.., BEGIN_FLAG_UPGRADE)`; the connection then carries raw bytes both ways.
+- LiteAPI.Core: one listener per `LiteWebApplication` instead of one per process; `LITEAPI_RUST_ADDR` may list several addresses. It does not take streamed bodies (they stay buffered).
+
+### Changed — LiteAPI.AspNetCore
+
+- Binds every address of the host (before: the first one only, silently), supports port 0 (the bound port is reported to `IServerAddressesFeature`), and several servers can run in one process.
+- **WebSockets** through `IHttpUpgradeFeature` (`app.UseWebSockets()`, SignalR).
+- Request bodies over `MaxBufferedRequestBodySize` (256 KiB, new option) and chunked ones stream to the app with backpressure instead of being held in memory twice; a body the app never reads closes the connection after the response.
+- Request header values, path and query reuse the previous request's strings when the bytes match.
+- Benchmark (Linux, same app, 3 rounds; `benchmarks/results/2026-12-12-linux-abi5.md`): Minimal API 923,322 vs Kestrel 739,035 RPS (+25%, was +13–15%), controllers 765,132 vs 634,342 (+21%), p99 0.91 vs 1.20 ms and 1.05 vs 1.42 ms; LiteAPI on the listener 981,963.
+
 ## [2.5.0] — 2026-12-12
 
 ### Added — `LiteAPI.AspNetCore` package

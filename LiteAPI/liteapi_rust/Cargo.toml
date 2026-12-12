@@ -1,6 +1,6 @@
 [package]
 name = "liteapi_rust"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 authors = ["LiteAPI contributors"]
 
@@ -10,6 +10,14 @@ crate-type = ["cdylib"]
 [dependencies]
 httparse = "1.10"
 tokio = { version = "1.53", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+# TLS for https:// addresses. The ring provider: plain C/asm, cross-compiles
+# to every RID the release builds (aws-lc needs cmake/nasm).
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+# HTTP/2: over TLS (ALPN "h2") and cleartext with prior knowledge (h2c).
+h2 = "0.4"
+http = "1"
+bytes = "1"
 
 [profile.release]
 # Tighter codegen: ~30-50% smaller native artefact, ~5-10% faster hot paths.

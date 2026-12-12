@@ -23,4 +23,25 @@ public class LiteServerOptions
     /// leave this off unless handlers are short or await their I/O.
     /// </summary>
     public bool RunHandlersInline { get; set; }
+
+    /// <summary>
+    /// Rust listener: request bodies up to this size are read in full before the handler runs;
+    /// larger ones, and chunked ones, stream into <see cref="LiteAPI.Http.LiteRequest.BodyStream"/>
+    /// as it is read, with backpressure. Default 256 KiB.
+    /// </summary>
+    public long MaxBufferedRequestBodyBytes { get; set; } = 256 * 1024;
+
+    /// <summary>
+    /// Rust listener: the certificate for <c>https://</c> addresses in <c>LITEAPI_RUST_ADDR</c>
+    /// (TLS 1.2/1.3, rustls). Its key must be exportable:
+    /// <c>X509Certificate2.CreateFromPemFile(cert, key)</c>, or a PFX loaded with
+    /// <c>X509KeyStorageFlags.Exportable</c>.
+    /// </summary>
+    public System.Security.Cryptography.X509Certificates.X509Certificate2? ServerCertificate { get; set; }
+
+    /// <summary>Rust listener: HTTP/2 over TLS (ALPN <c>h2</c>) and cleartext with prior knowledge (h2c). Default: true.</summary>
+    public bool EnableHttp2 { get; set; } = true;
+
+    /// <summary>Rust listener: intermediate certificates sent after <see cref="ServerCertificate"/>.</summary>
+    public System.Security.Cryptography.X509Certificates.X509Certificate2Collection? ServerCertificateChain { get; set; }
 }
