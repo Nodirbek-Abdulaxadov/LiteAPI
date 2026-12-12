@@ -1,0 +1,423 @@
+{
+ "spin": [
+  {
+   "rep": 1,
+   "spin": 70,
+   "c": 8,
+   "rps": 273840,
+   "p50": 0,
+   "p99": 0.52,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "spin": 70,
+   "c": 256,
+   "rps": 726479,
+   "p50": 0,
+   "p99": 2,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "spin": 20,
+   "c": 8,
+   "rps": 216896,
+   "p50": 0,
+   "p99": 0.53,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "spin": 20,
+   "c": 256,
+   "rps": 699476,
+   "p50": 0.28,
+   "p99": 1.75,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "spin": 70,
+   "c": 8,
+   "rps": 274799,
+   "p50": 0,
+   "p99": 0.52,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "spin": 70,
+   "c": 256,
+   "rps": 752036,
+   "p50": 0,
+   "p99": 1.74,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "spin": 20,
+   "c": 8,
+   "rps": 216058,
+   "p50": 0,
+   "p99": 0.53,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "spin": 20,
+   "c": 256,
+   "rps": 723168,
+   "p50": 0.34,
+   "p99": 1.74,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  }
+ ],
+ "tls": [
+  {
+   "rep": 1,
+   "server": "kestrel-pfx",
+   "mode": "http1",
+   "rps": 786861,
+   "p50": 0,
+   "p99": 1.84,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "kestrel-pfx",
+   "mode": "https-h1",
+   "rps": 717618,
+   "p50": 0,
+   "p99": 2,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "kestrel-pfx",
+   "mode": "https-h2",
+   "rps": 152894,
+   "p50": 1.58,
+   "p99": 5.62,
+   "non2xx": 0,
+   "others": 4802,
+   "error_kinds": {
+    "stream error: stream ID N; ENHANCE_YOUR_CALM; received from peer": 3071,
+    "net/http: cannot rewind body after connection loss": 1013,
+    "http2: client connection force closed via ClientConn.Close": 332,
+    "read tcp 127.0.0.1:57759->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 100,
+    "read tcp 127.0.0.1:56838->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 85,
+    "http2: server sent GOAWAY and closed the connection; LastStreamID=2147483647, ErrCode=ENHANCE_YOUR_CALM, debug=\"\"": 46,
+    "http2: Transport: cannot retry err [http2: Transport received Server's graceful shutdown GOAWAY] after Request.Body was written; define Request.GetBody to avoid this error": 41,
+    "read tcp 127.0.0.1:57230->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 38,
+    "read tcp 127.0.0.1:56577->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 31,
+    "read tcp 127.0.0.1:57930->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 13,
+    "read tcp 127.0.0.1:56339->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 10,
+    "read tcp 127.0.0.1:56555->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 7,
+    "read tcp 127.0.0.1:57291->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 3,
+    "write tcp 127.0.0.1:56795->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 2,
+    "read tcp 127.0.0.1:57050->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 2,
+    "read tcp 127.0.0.1:57891->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 2,
+    "write tcp 127.0.0.1:57723->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:57128->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:57515->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:56555->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:56382->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:56613->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1
+   }
+  },
+  {
+   "rep": 1,
+   "server": "rust",
+   "mode": "http1",
+   "rps": 702215,
+   "p50": 0.3,
+   "p99": 1.75,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "rust",
+   "mode": "https-h1",
+   "rps": 699875,
+   "p50": 0.24,
+   "p99": 1.77,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "rust",
+   "mode": "https-h2",
+   "rps": 179915,
+   "p50": 1.04,
+   "p99": 9.74,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "kestrel-pfx",
+   "mode": "http1",
+   "rps": 787853,
+   "p50": 0,
+   "p99": 1.98,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "kestrel-pfx",
+   "mode": "https-h1",
+   "rps": 710775,
+   "p50": 0,
+   "p99": 2,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "kestrel-pfx",
+   "mode": "https-h2",
+   "rps": 142360,
+   "p50": 1.56,
+   "p99": 5.17,
+   "non2xx": 0,
+   "others": 4958,
+   "error_kinds": {
+    "stream error: stream ID N; ENHANCE_YOUR_CALM; received from peer": 3070,
+    "net/http: cannot rewind body after connection loss": 880,
+    "http2: client connection force closed via ClientConn.Close": 646,
+    "http2: server sent GOAWAY and closed the connection; LastStreamID=2147483647, ErrCode=ENHANCE_YOUR_CALM, debug=\"\"": 121,
+    "read tcp 127.0.0.1:60015->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 99,
+    "read tcp 127.0.0.1:61393->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 46,
+    "read tcp 127.0.0.1:59828->127.0.0.1:5086: wsarecv: An established connection was aborted by the software in your host machine.": 29,
+    "read tcp 127.0.0.1:60775->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 18,
+    "http2: Transport: cannot retry err [http2: Transport received Server's graceful shutdown GOAWAY] after Request.Body was written; define Request.GetBody to avoid this error": 13,
+    "read tcp 127.0.0.1:60801->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 6,
+    "read tcp 127.0.0.1:60444->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 6,
+    "read tcp 127.0.0.1:59826->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 6,
+    "read tcp 127.0.0.1:59917->127.0.0.1:5086: wsarecv: An existing connection was forcibly closed by the remote host.": 4,
+    "write tcp 127.0.0.1:60249->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 3,
+    "write tcp 127.0.0.1:60291->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 2,
+    "write tcp 127.0.0.1:60991->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:59860->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:60479->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:60884->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:60850->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:61326->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:61181->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:60145->127.0.0.1:5086: wsasend: An established connection was aborted by the software in your host machine.": 1,
+    "write tcp 127.0.0.1:60688->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1,
+    "write tcp 127.0.0.1:59865->127.0.0.1:5086: wsasend: An existing connection was forcibly closed by the remote host.": 1
+   }
+  },
+  {
+   "rep": 2,
+   "server": "rust",
+   "mode": "http1",
+   "rps": 721428,
+   "p50": 0.32,
+   "p99": 1.31,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "rust",
+   "mode": "https-h1",
+   "rps": 704405,
+   "p50": 0.37,
+   "p99": 1.22,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "rust",
+   "mode": "https-h2",
+   "rps": 182137,
+   "p50": 1.05,
+   "p99": 6.82,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  }
+ ],
+ "tls_kestrel_ephemeral_cert": [
+  {
+   "rep": 1,
+   "server": "kestrel",
+   "mode": "http1",
+   "rps": 794733,
+   "p50": 0,
+   "p99": 2.01,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "kestrel",
+   "mode": "https-h1",
+   "rps": 0,
+   "p50": 0,
+   "p99": 41.39,
+   "non2xx": 0,
+   "others": 571003,
+   "error_kinds": {
+    "dial tcp 127.0.0.1:5086: connectex: No connection could be made because the target machine actively refused it.": 525783,
+    "the server closed connection before returning the first response byte. Make sure the server returns 'Connection: close' response header before closing the connection": 45220
+   }
+  },
+  {
+   "rep": 1,
+   "server": "kestrel",
+   "mode": "https-h2",
+   "rps": 0,
+   "p50": 0,
+   "p99": 37.07,
+   "non2xx": 0,
+   "others": 486650,
+   "error_kinds": {
+    "dial tcp 127.0.0.1:5086: connectex: No connection could be made because the target machine actively refused it.": 431478,
+    "EOF": 55172
+   }
+  },
+  {
+   "rep": 2,
+   "server": "kestrel",
+   "mode": "http1",
+   "rps": 785406,
+   "p50": 0,
+   "p99": 1.75,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "kestrel",
+   "mode": "https-h1",
+   "rps": 0,
+   "p50": 0.52,
+   "p99": 41.28,
+   "non2xx": 0,
+   "others": 560442,
+   "error_kinds": {
+    "dial tcp 127.0.0.1:5086: connectex: No connection could be made because the target machine actively refused it.": 514637,
+    "the server closed connection before returning the first response byte. Make sure the server returns 'Connection: close' response header before closing the connection": 45805
+   }
+  },
+  {
+   "rep": 2,
+   "server": "kestrel",
+   "mode": "https-h2",
+   "rps": 0,
+   "p50": 0.72,
+   "p99": 36.48,
+   "non2xx": 0,
+   "others": 471760,
+   "error_kinds": {
+    "dial tcp 127.0.0.1:5086: connectex: No connection could be made because the target machine actively refused it.": 415464,
+    "EOF": 56296
+   }
+  }
+ ],
+ "tls_rust_first_run": [
+  {
+   "rep": 1,
+   "server": "rust",
+   "mode": "http1",
+   "rps": 722608,
+   "p50": 0.29,
+   "p99": 1.74,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "rust",
+   "mode": "https-h1",
+   "rps": 699803,
+   "p50": 0.24,
+   "p99": 1.75,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 1,
+   "server": "rust",
+   "mode": "https-h2",
+   "rps": 182033,
+   "p50": 1.04,
+   "p99": 8.9,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "rust",
+   "mode": "http1",
+   "rps": 717308,
+   "p50": 0.36,
+   "p99": 1.74,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "rust",
+   "mode": "https-h1",
+   "rps": 701727,
+   "p50": 0.36,
+   "p99": 1.74,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  },
+  {
+   "rep": 2,
+   "server": "rust",
+   "mode": "https-h2",
+   "rps": 174933,
+   "p50": 1.24,
+   "p99": 3.85,
+   "non2xx": 0,
+   "others": 0,
+   "error_kinds": {}
+  }
+ ]
+}
