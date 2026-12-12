@@ -5,6 +5,11 @@ name: dotnet-manual
 
 on:
   workflow_dispatch:
+    inputs:
+      bench:
+        description: "Also run a short pinned A/B benchmark (Kestrel vs the Rust listener variants)"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -42,3 +47,16 @@ jobs:
           dotnet pack "./LiteAPI.Native/LiteAPI.Native.csproj" --configuration Release --no-build
           dotnet pack "./LiteAPI/LiteAPI.csproj" --configuration Release --no-build
           dotnet pack "./LiteAPI.AspNetCore/LiteAPI.AspNetCore.csproj" --configuration Release --no-build
+
+      # A rough check on the runner's few cores (server and bombardier on separate CPUs);
+      # the real numbers come from a dedicated machine.
+      - name: Benchmark (A/B)
+        if: ${{ inputs.bench }}
+        shell: pwsh
+        run: |
+          go install github.com/codesenberg/bombardier@latest
+          $env:BOMBARDIER = Join-Path (go env GOPATH) "bin\bombardier.exe"
+          $half = [int]([Environment]::ProcessorCount / 2)
+          python benchmarks/bench.py --frameworks aspnet-minimal,aspnet-minimal-rust,aspnet-minimal-rust-nodirect,aspnet-minimal-rust-spin20,liteapi-rust,liteapi-rust-nodirect `
+            --endpoints json,plaintext --rounds 3 --duration 8 --warmup 2 `
+            --server-cpus "0-$($half - 1)" --client-cpus "$half-$([Environment]::ProcessorCount - 1)" --out bench-ci
