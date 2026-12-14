@@ -171,3 +171,20 @@ add `rust` for the listener); bombardier with `-k` (and `--http2`).
 | TLS + HTTP/2 | 168,146 / 171,322 (p99 3.85 / 3.73 ms; 5.4k / 5.9k client errors) | **186,250 / 191,626** (3.10 / 2.91 ms; none) |
 
 HTTP/2 numbers are bound by bombardier's Go `net/http` client on both sides.
+
+**Direct writes, pinned** — [`results/2026-12-14-linux-direct-pinned.md`](results/2026-12-14-linux-direct-pinned.md):
+Linux, server on the 8 P-cores (`--server-cpus 0-7`), bombardier on the 12 E-cores, average of
+the six endpoints, 2 rounds × 8 s. CPU = the server's CPU time per request.
+
+| App | Server | RPS | p50 (ms) | p99 (ms) | CPU (µs/req) |
+|---|---|---:|---:|---:|---:|
+| Minimal API | Rust listener | **1,061,253** | **0.22** | **0.72** | **6.82** |
+| Minimal API | Rust listener, no direct writes | 802,330 | 0.31 | 0.73 | 8.12 |
+| Minimal API | Kestrel | 989,716 | 0.24 | 0.88 | 7.14 |
+| Controllers | Rust listener | **819,004** | **0.28** | **0.90** | **8.59** |
+| Controllers | Kestrel | 594,981 | 0.34 | 4.24 | 9.87 |
+| FastEndpoints | Kestrel | 830,658 | 0.28 | 1.02 | 7.98 |
+| LiteAPI | Rust listener | 1,044,246 | 0.23 | 0.71 | 6.26 |
+
+Kestrel still wins `plaintext` and `json` for Minimal API (1.26M / 1.19M vs 1.15M); the listener
+wins the other four endpoints. Controllers on Kestrel were slow on `query` and `body` in both rounds.

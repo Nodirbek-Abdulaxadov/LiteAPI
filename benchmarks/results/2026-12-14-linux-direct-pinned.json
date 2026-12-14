@@ -1,0 +1,1050 @@
+{
+ "environment": {
+  "date": "2026-12-14",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265KF (20 logical cores)",
+  "os": "Ubuntu 26.04.1 LTS, kernel 7.0.0-48-generic",
+  "dotnet": "ASP.NET Core 10.0.13",
+  "fastendpoints": "9.0.0",
+  "liteapi": "2.5.0 (repo source, 16a6cb2)",
+  "rust_env": "",
+  "bombardier": ""
+ },
+ "settings": {
+  "frameworks": "aspnet-controllers,aspnet-controllers-rust,aspnet-minimal,aspnet-minimal-rust,fastendpoints,liteapi-rust,aspnet-minimal-rust-nodirect",
+  "endpoints": null,
+  "connections": 256,
+  "duration": 8,
+  "warmup": 2,
+  "rounds": 2,
+  "port": 5080,
+  "no_build": false,
+  "server_cpus": "0-7",
+  "client_cpus": "8-19",
+  "out": "benchmarks/results/2026-12-14-linux-direct-pinned"
+ },
+ "rounds": {
+  "aspnet-controllers": {
+   "plaintext": [
+    {
+     "ok_per_sec": 830151.8932734248,
+     "req2xx": 6641474,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.243,
+     "p90_ms": 0.508,
+     "p99_ms": 1.253,
+     "cpu_us_per_req": 7.337226645771707
+    },
+    {
+     "ok_per_sec": 893135.4910265955,
+     "req2xx": 7145214,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.248,
+     "p90_ms": 0.366,
+     "p99_ms": 0.929,
+     "cpu_us_per_req": 7.041076726323382
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 814366.8244825787,
+     "req2xx": 6515151,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.25,
+     "p90_ms": 0.495,
+     "p99_ms": 1.256,
+     "cpu_us_per_req": 7.59307036782417
+    },
+    {
+     "ok_per_sec": 858873.3380526869,
+     "req2xx": 6871246,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.261,
+     "p90_ms": 0.384,
+     "p99_ms": 0.866,
+     "cpu_us_per_req": 7.302896738087967
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 450612.5172487084,
+     "req2xx": 3606330,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.501,
+     "p90_ms": 0.764,
+     "p99_ms": 1.734,
+     "cpu_us_per_req": 14.058613604412239
+    },
+    {
+     "ok_per_sec": 498699.6308488649,
+     "req2xx": 3989745,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.466,
+     "p90_ms": 0.667,
+     "p99_ms": 1.431,
+     "cpu_us_per_req": 13.57229597380284
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 690019.5334706961,
+     "req2xx": 5520344,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.307,
+     "p90_ms": 0.588,
+     "p99_ms": 1.36,
+     "cpu_us_per_req": 8.49041291629652
+    },
+    {
+     "ok_per_sec": 715471.0186087034,
+     "req2xx": 5723940,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.297,
+     "p90_ms": 0.541,
+     "p99_ms": 1.312,
+     "cpu_us_per_req": 8.429508345650024
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 558707.6725546537,
+     "req2xx": 4469771,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.328,
+     "p90_ms": 0.517,
+     "p99_ms": 4.199,
+     "cpu_us_per_req": 9.00941010177031
+    },
+    {
+     "ok_per_sec": 461856.6922087532,
+     "req2xx": 3695366,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.318,
+     "p90_ms": 0.622,
+     "p99_ms": 6.687,
+     "cpu_us_per_req": 9.9042963538659
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 330527.8602395073,
+     "req2xx": 2644285,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.374,
+     "p90_ms": 0.703,
+     "p99_ms": 12.542,
+     "cpu_us_per_req": 11.318749680915637
+    },
+    {
+     "ok_per_sec": 322877.1052860467,
+     "req2xx": 2587349,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.392,
+     "p90_ms": 0.94,
+     "p99_ms": 13.137,
+     "cpu_us_per_req": 11.826777137525694
+    }
+   ]
+  },
+  "aspnet-controllers-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 1036129.2091318206,
+     "req2xx": 8289160,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.218,
+     "p90_ms": 0.353,
+     "p99_ms": 0.686,
+     "cpu_us_per_req": 6.7497792297410095
+    },
+    {
+     "ok_per_sec": 1092797.014559246,
+     "req2xx": 8742648,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.206,
+     "p90_ms": 0.339,
+     "p99_ms": 0.669,
+     "cpu_us_per_req": 6.772547630877969
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 944254.5929175166,
+     "req2xx": 7554152,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.235,
+     "p90_ms": 0.391,
+     "p99_ms": 0.748,
+     "cpu_us_per_req": 6.936582689890276
+    },
+    {
+     "ok_per_sec": 1070455.3218577902,
+     "req2xx": 8563917,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.21,
+     "p90_ms": 0.344,
+     "p99_ms": 0.685,
+     "cpu_us_per_req": 6.866017034027768
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 496943.12724766525,
+     "req2xx": 3976943,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.435,
+     "p90_ms": 0.72,
+     "p99_ms": 1.346,
+     "cpu_us_per_req": 12.403999755591169
+    },
+    {
+     "ok_per_sec": 603700.6337330025,
+     "req2xx": 4829791,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.373,
+     "p90_ms": 0.605,
+     "p99_ms": 0.972,
+     "cpu_us_per_req": 12.15787598262534
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 841887.2724162885,
+     "req2xx": 6735233,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.262,
+     "p90_ms": 0.456,
+     "p99_ms": 0.833,
+     "cpu_us_per_req": 7.8453113648778
+    },
+    {
+     "ok_per_sec": 928681.5480979625,
+     "req2xx": 7429856,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.237,
+     "p90_ms": 0.399,
+     "p99_ms": 0.77,
+     "cpu_us_per_req": 7.98265807574198
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 804058.967312894,
+     "req2xx": 6432563,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.275,
+     "p90_ms": 0.483,
+     "p99_ms": 0.855,
+     "cpu_us_per_req": 8.287520852885544
+    },
+    {
+     "ok_per_sec": 880329.0227270935,
+     "req2xx": 7042787,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.251,
+     "p90_ms": 0.436,
+     "p99_ms": 0.804,
+     "cpu_us_per_req": 8.561951397933804
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 790750.9715834033,
+     "req2xx": 6326149,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.281,
+     "p90_ms": 0.461,
+     "p99_ms": 0.917,
+     "cpu_us_per_req": 9.343757157790618
+    },
+    {
+     "ok_per_sec": 797584.9769741148,
+     "req2xx": 6380889,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.276,
+     "p90_ms": 0.47,
+     "p99_ms": 0.908,
+     "cpu_us_per_req": 9.461064124450363
+    }
+   ]
+  },
+  "aspnet-minimal": {
+   "plaintext": [
+    {
+     "ok_per_sec": 1266338.2011244101,
+     "req2xx": 10130867,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.169,
+     "p90_ms": 0.308,
+     "p99_ms": 0.717,
+     "cpu_us_per_req": 5.712245556081232
+    },
+    {
+     "ok_per_sec": 1263068.3401862667,
+     "req2xx": 10104639,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.169,
+     "p90_ms": 0.315,
+     "p99_ms": 0.723,
+     "cpu_us_per_req": 5.765668620125864
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 1193486.4258085599,
+     "req2xx": 9548080,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.184,
+     "p90_ms": 0.295,
+     "p99_ms": 0.737,
+     "cpu_us_per_req": 5.936272004423927
+    },
+    {
+     "ok_per_sec": 1198568.3485481348,
+     "req2xx": 9588740,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.182,
+     "p90_ms": 0.301,
+     "p99_ms": 0.745,
+     "cpu_us_per_req": 5.929871912263761
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 626855.8459096027,
+     "req2xx": 5015610,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.382,
+     "p90_ms": 0.519,
+     "p99_ms": 1.001,
+     "cpu_us_per_req": 11.801156788506283
+    },
+    {
+     "ok_per_sec": 636226.7074754887,
+     "req2xx": 5090040,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.379,
+     "p90_ms": 0.51,
+     "p99_ms": 0.945,
+     "cpu_us_per_req": 11.801478966766469
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 956498.3175997646,
+     "req2xx": 7652218,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.216,
+     "p90_ms": 0.392,
+     "p99_ms": 1.106,
+     "cpu_us_per_req": 6.101498937954982
+    },
+    {
+     "ok_per_sec": 1031838.6854865138,
+     "req2xx": 8254827,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.192,
+     "p90_ms": 0.4,
+     "p99_ms": 1.224,
+     "cpu_us_per_req": 6.300556026189282
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 1033537.1190297867,
+     "req2xx": 8268420,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.213,
+     "p90_ms": 0.316,
+     "p99_ms": 0.803,
+     "cpu_us_per_req": 6.139020514197391
+    },
+    {
+     "ok_per_sec": 1070696.0308943782,
+     "req2xx": 8565645,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.203,
+     "p90_ms": 0.325,
+     "p99_ms": 0.815,
+     "cpu_us_per_req": 6.284407070337375
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 886614.4318386283,
+     "req2xx": 7092925,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.254,
+     "p90_ms": 0.364,
+     "p99_ms": 0.884,
+     "cpu_us_per_req": 7.0690159560407
+    },
+    {
+     "ok_per_sec": 864850.1299044829,
+     "req2xx": 6919010,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.256,
+     "p90_ms": 0.388,
+     "p99_ms": 0.905,
+     "cpu_us_per_req": 7.099281544614042
+    }
+   ]
+  },
+  "aspnet-minimal-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 1160810.1736646616,
+     "req2xx": 9286668,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.198,
+     "p90_ms": 0.307,
+     "p99_ms": 0.586,
+     "cpu_us_per_req": 6.307967507829502
+    },
+    {
+     "ok_per_sec": 1153853.2240233961,
+     "req2xx": 9230971,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.201,
+     "p90_ms": 0.298,
+     "p99_ms": 0.56,
+     "cpu_us_per_req": 5.769707217149746
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 1146006.8456792885,
+     "req2xx": 9168195,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.198,
+     "p90_ms": 0.315,
+     "p99_ms": 0.656,
+     "cpu_us_per_req": 6.202965796429941
+    },
+    {
+     "ok_per_sec": 1147133.3516169572,
+     "req2xx": 9177243,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.199,
+     "p90_ms": 0.315,
+     "p99_ms": 0.607,
+     "cpu_us_per_req": 5.921168263714931
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 747402.5754156576,
+     "req2xx": 5979395,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.314,
+     "p90_ms": 0.379,
+     "p99_ms": 0.794,
+     "cpu_us_per_req": 10.11640809814371
+    },
+    {
+     "ok_per_sec": 716677.2421965662,
+     "req2xx": 5733439,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.316,
+     "p90_ms": 0.498,
+     "p99_ms": 0.912,
+     "cpu_us_per_req": 10.198067861191163
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 1138083.901471724,
+     "req2xx": 9104801,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.196,
+     "p90_ms": 0.32,
+     "p99_ms": 0.74,
+     "cpu_us_per_req": 6.101176730825859
+    },
+    {
+     "ok_per_sec": 1178615.0075700805,
+     "req2xx": 9428987,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.192,
+     "p90_ms": 0.312,
+     "p99_ms": 0.623,
+     "cpu_us_per_req": 6.074883760047603
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 1132478.4343601197,
+     "req2xx": 9060002,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.195,
+     "p90_ms": 0.322,
+     "p99_ms": 0.753,
+     "cpu_us_per_req": 6.1147889371326825
+    },
+    {
+     "ok_per_sec": 1139291.0165599154,
+     "req2xx": 9114572,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.198,
+     "p90_ms": 0.334,
+     "p99_ms": 0.643,
+     "cpu_us_per_req": 6.111093312993748
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 1080420.5133120508,
+     "req2xx": 8643510,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.206,
+     "p90_ms": 0.348,
+     "p99_ms": 0.699,
+     "cpu_us_per_req": 6.52975469456274
+    },
+    {
+     "ok_per_sec": 1082390.1412683146,
+     "req2xx": 8659338,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.206,
+     "p90_ms": 0.336,
+     "p99_ms": 0.719,
+     "cpu_us_per_req": 6.598656848826087
+    }
+   ]
+  },
+  "fastendpoints": {
+   "plaintext": [
+    {
+     "ok_per_sec": 1101603.0871395513,
+     "req2xx": 8812967,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.198,
+     "p90_ms": 0.329,
+     "p99_ms": 0.769,
+     "cpu_us_per_req": 6.359946655876506
+    },
+    {
+     "ok_per_sec": 985003.9856776847,
+     "req2xx": 7880249,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.222,
+     "p90_ms": 0.345,
+     "p99_ms": 0.868,
+     "cpu_us_per_req": 6.305638311682791
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 958823.7618398017,
+     "req2xx": 7670684,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.227,
+     "p90_ms": 0.35,
+     "p99_ms": 0.87,
+     "cpu_us_per_req": 6.511805205376729
+    },
+    {
+     "ok_per_sec": 952052.5290001968,
+     "req2xx": 7616513,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.23,
+     "p90_ms": 0.357,
+     "p99_ms": 0.876,
+     "cpu_us_per_req": 6.505601710388991
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 516328.0069804967,
+     "req2xx": 4130745,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.451,
+     "p90_ms": 0.639,
+     "p99_ms": 1.357,
+     "cpu_us_per_req": 12.624841281657426
+    },
+    {
+     "ok_per_sec": 517572.3022422863,
+     "req2xx": 4140758,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.448,
+     "p90_ms": 0.638,
+     "p99_ms": 1.354,
+     "cpu_us_per_req": 12.57982234170652
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 832688.5018018212,
+     "req2xx": 6661645,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.253,
+     "p90_ms": 0.463,
+     "p99_ms": 1.146,
+     "cpu_us_per_req": 7.073327984304182
+    },
+    {
+     "ok_per_sec": 888194.3293485609,
+     "req2xx": 7105648,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.234,
+     "p90_ms": 0.431,
+     "p99_ms": 1.157,
+     "cpu_us_per_req": 7.14924240547801
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 869596.0863938549,
+     "req2xx": 6956871,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.257,
+     "p90_ms": 0.387,
+     "p99_ms": 0.91,
+     "cpu_us_per_req": 7.148328609226757
+    },
+    {
+     "ok_per_sec": 968829.6500890034,
+     "req2xx": 7750765,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.231,
+     "p90_ms": 0.353,
+     "p99_ms": 0.785,
+     "cpu_us_per_req": 7.257348145634657
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 837965.8090238291,
+     "req2xx": 6703853,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.269,
+     "p90_ms": 0.397,
+     "p99_ms": 0.922,
+     "cpu_us_per_req": 8.193795418843463
+    },
+    {
+     "ok_per_sec": 828277.6030414177,
+     "req2xx": 6626347,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.267,
+     "p90_ms": 0.407,
+     "p99_ms": 0.947,
+     "cpu_us_per_req": 8.233797596171767
+    }
+   ]
+  },
+  "liteapi-rust": {
+   "plaintext": [
+    {
+     "ok_per_sec": 1148236.3961996604,
+     "req2xx": 9185894,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.202,
+     "p90_ms": 0.322,
+     "p99_ms": 0.583,
+     "cpu_us_per_req": 5.381076681268039
+    },
+    {
+     "ok_per_sec": 1157990.7736215808,
+     "req2xx": 9263983,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.199,
+     "p90_ms": 0.335,
+     "p99_ms": 0.619,
+     "cpu_us_per_req": 5.355147996277626
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 1149507.6990141668,
+     "req2xx": 9196861,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.201,
+     "p90_ms": 0.323,
+     "p99_ms": 0.625,
+     "cpu_us_per_req": 5.368135932466523
+    },
+    {
+     "ok_per_sec": 1156148.6265776071,
+     "req2xx": 9249241,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.198,
+     "p90_ms": 0.341,
+     "p99_ms": 0.634,
+     "cpu_us_per_req": 5.526939994319533
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 679593.1132471429,
+     "req2xx": 5436932,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.341,
+     "p90_ms": 0.518,
+     "p99_ms": 0.99,
+     "cpu_us_per_req": 9.825394174508716
+    },
+    {
+     "ok_per_sec": 693501.4470060879,
+     "req2xx": 5548115,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.326,
+     "p90_ms": 0.502,
+     "p99_ms": 1.014,
+     "cpu_us_per_req": 10.008804792258271
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 1134400.3779744192,
+     "req2xx": 9075289,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.199,
+     "p90_ms": 0.352,
+     "p99_ms": 0.661,
+     "cpu_us_per_req": 5.545828898671985
+    },
+    {
+     "ok_per_sec": 1110416.9870934437,
+     "req2xx": 8883496,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.204,
+     "p90_ms": 0.349,
+     "p99_ms": 0.642,
+     "cpu_us_per_req": 5.446054121035232
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 1114600.0029613469,
+     "req2xx": 8916960,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.199,
+     "p90_ms": 0.361,
+     "p99_ms": 0.737,
+     "cpu_us_per_req": 5.764296352120003
+    },
+    {
+     "ok_per_sec": 1124937.3877085908,
+     "req2xx": 8999574,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.202,
+     "p90_ms": 0.334,
+     "p99_ms": 0.592,
+     "cpu_us_per_req": 5.519150128661647
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 1116446.9097057802,
+     "req2xx": 8931659,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.2,
+     "p90_ms": 0.349,
+     "p99_ms": 0.669,
+     "cpu_us_per_req": 6.013440504166139
+    },
+    {
+     "ok_per_sec": 1063119.9430107998,
+     "req2xx": 8505161,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.211,
+     "p90_ms": 0.355,
+     "p99_ms": 0.675,
+     "cpu_us_per_req": 5.788250216544992
+    }
+   ]
+  },
+  "aspnet-minimal-rust-nodirect": {
+   "plaintext": [
+    {
+     "ok_per_sec": 884054.5006352721,
+     "req2xx": 7072612,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.282,
+     "p90_ms": 0.366,
+     "p99_ms": 0.526,
+     "cpu_us_per_req": 8.149747222101253
+    },
+    {
+     "ok_per_sec": 888991.3676789089,
+     "req2xx": 7112146,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.281,
+     "p90_ms": 0.364,
+     "p99_ms": 0.507,
+     "cpu_us_per_req": 8.086166960014598
+    }
+   ],
+   "json": [
+    {
+     "ok_per_sec": 857193.96624929,
+     "req2xx": 6857686,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.285,
+     "p90_ms": 0.379,
+     "p99_ms": 0.652,
+     "cpu_us_per_req": 7.572525192900347
+    },
+    {
+     "ok_per_sec": 856959.8022522429,
+     "req2xx": 6855942,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.286,
+     "p90_ms": 0.38,
+     "p99_ms": 0.637,
+     "cpu_us_per_req": 7.376083403272666
+    }
+   ],
+   "items": [
+    {
+     "ok_per_sec": 550572.8132228645,
+     "req2xx": 4405046,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.413,
+     "p90_ms": 0.65,
+     "p99_ms": 1.104,
+     "cpu_us_per_req": 11.087284900089578
+    },
+    {
+     "ok_per_sec": 553026.591042232,
+     "req2xx": 4424359,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.41,
+     "p90_ms": 0.65,
+     "p99_ms": 1.085,
+     "cpu_us_per_req": 11.014024856482033
+    }
+   ],
+   "route": [
+    {
+     "ok_per_sec": 841558.4720124205,
+     "req2xx": 6732593,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.284,
+     "p90_ms": 0.384,
+     "p99_ms": 0.769,
+     "cpu_us_per_req": 7.272086698245383
+    },
+    {
+     "ok_per_sec": 843084.2724764267,
+     "req2xx": 6744825,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.285,
+     "p90_ms": 0.386,
+     "p99_ms": 0.753,
+     "cpu_us_per_req": 7.266311579618451
+    }
+   ],
+   "query": [
+    {
+     "ok_per_sec": 851981.8036129179,
+     "req2xx": 6815984,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.283,
+     "p90_ms": 0.384,
+     "p99_ms": 0.68,
+     "cpu_us_per_req": 7.225662501555168
+    },
+    {
+     "ok_per_sec": 854137.4460666502,
+     "req2xx": 6833254,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.282,
+     "p90_ms": 0.385,
+     "p99_ms": 0.67,
+     "cpu_us_per_req": 7.175205253602453
+    }
+   ],
+   "body": [
+    {
+     "ok_per_sec": 833257.3682854819,
+     "req2xx": 6666201,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.286,
+     "p90_ms": 0.395,
+     "p99_ms": 0.75,
+     "cpu_us_per_req": 7.538026531153202
+    },
+    {
+     "ok_per_sec": 828850.1502768253,
+     "req2xx": 6630858,
+     "non2xx": 0,
+     "errors": 0,
+     "error_kinds": {},
+     "p50_ms": 0.289,
+     "p90_ms": 0.408,
+     "p99_ms": 0.681,
+     "cpu_us_per_req": 7.634004528524062
+    }
+   ]
+  }
+ },
+ "failed": {}
+}
