@@ -52,16 +52,22 @@ FRAMEWORKS = {
     "liteapi-rust": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener)"),
     "aspnet-minimal-rust-nodirect": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
                                      "ASP.NET Core Minimal API on the Rust listener, no direct writes"),
+    "aspnet-minimal-rust-direct": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
+                                   "ASP.NET Core Minimal API on the Rust listener, direct writes"),
     "aspnet-minimal-rust-spin20": ("AspNetMinimal", "AspNetMinimal.dll", ["rust"],
                                    "ASP.NET Core Minimal API on the Rust listener, spin limit 20"),
     "aspnet-controllers-rust-nodirect": ("AspNetControllers", "AspNetControllers.dll", ["rust"],
                                          "ASP.NET Core Web API (controllers) on the Rust listener, no direct writes"),
+    "aspnet-controllers-rust-direct": ("AspNetControllers", "AspNetControllers.dll", ["rust"],
+                                       "ASP.NET Core Web API (controllers) on the Rust listener, direct writes"),
     "liteapi-rust-nodirect": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener), no direct writes"),
+    "liteapi-rust-direct": ("LiteApiApp", "LiteApiApp.dll", ["rust"], "LiteAPI (Rust listener), direct writes"),
 }
 # Variants run only when named in --frameworks.
 EXPERIMENTS = {"aspnet-minimal-spin20", "aspnet-minimal-inline", "aspnet-minimal-rust-inline",
-               "aspnet-minimal-rust-nodirect", "aspnet-minimal-rust-spin20",
-               "aspnet-controllers-rust-nodirect", "liteapi-rust-nodirect"}
+               "aspnet-minimal-rust-nodirect", "aspnet-minimal-rust-direct", "aspnet-minimal-rust-spin20",
+               "aspnet-controllers-rust-nodirect", "aspnet-controllers-rust-direct",
+               "liteapi-rust-nodirect", "liteapi-rust-direct"}
 
 USER_BODY = '{"name":"Jane Roe","email":"jane@example.com","age":28}'
 
@@ -81,10 +87,14 @@ FRAMEWORK_ENV = {
     "aspnet-minimal-spin20": SPIN20,
     "aspnet-minimal-inline": {"KESTREL_INLINE": "1", "DOTNET_SYSTEM_NET_SOCKETS_INLINE_COMPLETIONS": "1"},
     "aspnet-minimal-rust-inline": {"LITEAPI_RUST_INLINE": "1", **SPIN},
-    # The listener's direct writes off (responses written by its I/O threads, as before 2.6).
+    # The listener's direct writes forced off (responses written by its I/O threads,
+    # as before 2.6) or on, whatever the OS default (on, except on Windows).
     "aspnet-minimal-rust-nodirect": {"LITEAPI_RUST_DIRECT_WRITE": "0", **SPIN},
     "aspnet-controllers-rust-nodirect": {"LITEAPI_RUST_DIRECT_WRITE": "0", **SPIN},
     "liteapi-rust-nodirect": {"LITEAPI_RUST_DIRECT_WRITE": "0"},
+    "aspnet-minimal-rust-direct": {"LITEAPI_RUST_DIRECT_WRITE": "1", **SPIN},
+    "aspnet-controllers-rust-direct": {"LITEAPI_RUST_DIRECT_WRITE": "1", **SPIN},
+    "liteapi-rust-direct": {"LITEAPI_RUST_DIRECT_WRITE": "1"},
     "aspnet-minimal-rust-spin20": SPIN20,
 }
 

@@ -84,7 +84,7 @@
 //! | `LITEAPI_RUST_READ_TIMEOUT_SECS` | `30`             | Time to receive one request once it has started |
 //! | `LITEAPI_RUST_IDLE_TIMEOUT_SECS` | `15`             | Keep-alive idle time between requests           |
 //! | `LITEAPI_RUST_RUNTIME`           | Windows: `sharded`, else `shared` | Runtime layout, see below      |
-//! | `LITEAPI_RUST_DIRECT_WRITE`      | on (`0`: off)    | Direct writes, see below                        |
+//! | `LITEAPI_RUST_DIRECT_WRITE`      | Windows: `0`, else `1` | Direct writes, see below                  |
 //!
 //! ## Direct writes
 //! A keep-alive HTTP/1.1 request on a plain socket, with nothing after it in
@@ -311,6 +311,11 @@ const DEFAULT_RUNTIME_MODE: RuntimeMode = RuntimeMode::Sharded;
 #[cfg(not(windows))]
 const DEFAULT_RUNTIME_MODE: RuntimeMode = RuntimeMode::Shared;
 
+/// Direct writes: on Linux they cut CPU per request by a quarter; on Windows
+/// (mio's AFD readiness emulation) a 4-vCPU runner measured them 13–20%
+/// slower for ASP.NET Core on the listener, so they are opt-in there.
+const DEFAULT_DIRECT_WRITE: bool = cfg!(not(windows));
+
 #[derive(Clone)]
 struct Settings {
     addr: String,
@@ -320,7 +325,7 @@ struct Settings {
     quiet: bool,
     http2: bool,
     /// `liteapi_complete` writes a keep-alive response to the socket itself
-    /// (see "Direct writes"); `LITEAPI_RUST_DIRECT_WRITE=0` turns it off.
+    /// (see "Direct writes"); `LITEAPI_RUST_DIRECT_WRITE` overrides the default.
     direct_write: bool,
     max_concurrent: usize,
     max_body_bytes: u64,
@@ -387,10 +392,11 @@ impl Settings {
             },
             quiet: cfg.is_some_and(|c| (c.flags & CONFIG_FLAG_QUIET) != 0),
             http2: !cfg.is_some_and(|c| (c.flags & CONFIG_FLAG_HTTP1_ONLY) != 0),
-            direct_write: !matches!(
-                std::env::var("LITEAPI_RUST_DIRECT_WRITE").ok().as_deref().map(str::trim),
-                Some("0") | Some("false") | Some("off")
-            ),
+            direct_write: match std::env::var("LITEAPI_RUST_DIRECT_WRITE").ok().as_deref().map(str::trim) {
+                Some("0") | Some("false") | Some("off") => false,
+                Some("1") | Some("true") | Some("on") => true,
+                _ => DEFAULT_DIRECT_WRITE,
+            },
             max_concurrent: pick(cfg.map_or(0, |c| c.max_concurrent as u64), "LITEAPI_RUST_MAX_CONCURRENT", 0) as usize,
             max_body_bytes: pick(cfg.map_or(0, |c| c.max_body_bytes), "LITEAPI_RUST_MAX_BODY_BYTES", 0),
             max_header_bytes: pick(

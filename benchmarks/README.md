@@ -16,9 +16,10 @@ ways of writing an API, on the same six endpoints:
 | `aspnet-minimal-inline` | `AspNetMinimal/` | Minimal API, Kestrel running handlers inline (`UnsafePreferInlineScheduling`, as TechEmpower) |
 | `aspnet-minimal-rust-inline` | `AspNetMinimal/` (`rust`) | Minimal API on the Rust listener, handlers inline (`RunHandlersInline`) |
 | `aspnet-minimal-rust-nodirect`, `aspnet-controllers-rust-nodirect`, `liteapi-rust-nodirect` | | the Rust variants with the listener's direct writes off (`LITEAPI_RUST_DIRECT_WRITE=0`) |
+| `aspnet-minimal-rust-direct`, `aspnet-controllers-rust-direct`, `liteapi-rust-direct` | | ... and on (`LITEAPI_RUST_DIRECT_WRITE=1`; the default except on Windows) |
 | `aspnet-minimal-rust-spin20` | `AspNetMinimal/` (`rust`) | Minimal API on the Rust listener with spin limit 20 on every OS (the package leaves Windows at the default) |
 
-The last five rows are experiments: they run only when named in `--frameworks`.
+The last six rows are experiments: they run only when named in `--frameworks`.
 
 | Endpoint | Request | Exercises |
 |---|---|---|
