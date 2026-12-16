@@ -164,6 +164,10 @@ public sealed class ServerFixture : IAsyncLifetime
                 await ctx.Response.Body.WriteAsync(data.AsMemory(at, Math.Min(32 * 1024, data.Length - at)));
         });
 
+        // SendFileAsync of the file at `path` (a test's own temp file), whole or a part.
+        app.MapGet("/send-file", (HttpContext ctx, string path, long offset, long? count) =>
+            ctx.Response.SendFileAsync(path, offset, count));
+
         app.MapGet("/sized", async (HttpContext ctx) =>
         {
             ctx.Response.ContentLength = 10;

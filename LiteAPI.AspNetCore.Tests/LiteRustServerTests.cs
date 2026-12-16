@@ -144,6 +144,28 @@ public sealed class LiteRustServerTests(ServerFixture server)
     }
 
     [NativeFact]
+    public async Task Files_are_sent_whole_and_in_part()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            // Past the 64 KiB response buffer: the whole file streams, the parts do not.
+            var bytes = new byte[300_001];
+            new Random(1).NextBytes(bytes);
+            await File.WriteAllBytesAsync(path, bytes);
+            var url = server.Url($"/send-file?path={Uri.EscapeDataString(path)}");
+
+            Assert.Equal(bytes, await server.Client.GetByteArrayAsync($"{url}&offset=0"));
+            Assert.Equal(bytes[299_000..], await server.Client.GetByteArrayAsync($"{url}&offset=299000"));
+            Assert.Equal(bytes[70_000..70_500], await server.Client.GetByteArrayAsync($"{url}&offset=70000&count=500"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [NativeFact]
     public async Task CompleteAsync_sends_before_the_handler_ends()
     {
         server.Gate = ServerFixture.NewSignal();

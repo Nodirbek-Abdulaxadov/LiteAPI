@@ -929,14 +929,22 @@ internal abstract class RustRequest :
 
     public async Task SendFileAsync(string path, long offset, long? count, CancellationToken cancellationToken = default)
     {
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, useAsync: true);
-        if (offset > 0) file.Seek(offset, SeekOrigin.Begin);
-        var remaining = count ?? file.Length - offset;
+        // Only Windows reads files asynchronously: elsewhere an async read blocks
+        // another pool thread, so reading here saves the two hops.
+        var windows = OperatingSystem.IsWindows();
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+            windows ? FileOptions.Asynchronous : FileOptions.None);
+        var remaining = count ?? RandomAccess.GetLength(file) - offset;
         while (remaining > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var memory = _responseBody.GetMemory((int)Math.Min(remaining, 64 * 1024));
-            var read = await file.ReadAsync(memory[..(int)Math.Min(remaining, memory.Length)], cancellationToken).ConfigureAwait(false);
+            memory = memory[..(int)Math.Min(remaining, memory.Length)];
+            var read = windows
+                ? await RandomAccess.ReadAsync(file, memory, offset, cancellationToken).ConfigureAwait(false)
+                : RandomAccess.Read(file, memory.Span, offset);
             if (read == 0) break;
+            offset += read;
             _responseBody.Advance(read);
             remaining -= read;
             if (_responseBody.WrittenCount >= Options.ResponseBufferSize
